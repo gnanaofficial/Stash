@@ -1,17 +1,21 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/models/resource.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/services/cloudflare_r2_service.dart';
+import '../../core/services/auto_file.dart';
+import '../../core/services/link_intake.dart';
+import '../../core/services/link_parser.dart';
 import '../../core/services/link_preview_service.dart';
+import '../../core/services/location_service.dart';
+import '../../core/services/place_finder.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/theme/liquid_glass.dart';
+import '../../core/theme/components.dart';
+import '../../core/theme/resource_components.dart';
+import 'item_actions.dart';
 
 class AddResourceSheet extends ConsumerStatefulWidget {
   final String? prefillUrl;
@@ -19,12 +23,16 @@ class AddResourceSheet extends ConsumerStatefulWidget {
   final File? prefillFile;
   final String? preselectedCollectionId;
 
+  /// Set to edit a saved item instead of adding one.
+  final ResourceModel? existing;
+
   const AddResourceSheet({
     super.key,
     this.prefillUrl,
     this.prefillNotes,
     this.prefillFile,
     this.preselectedCollectionId,
+    this.existing,
   });
 
   @override
@@ -33,6 +41,7 @@ class AddResourceSheet extends ConsumerStatefulWidget {
 
 class _AddResourceSheetState extends ConsumerState<AddResourceSheet> {
   final _urlController = TextEditingController();
+  final _titleController = TextEditingController();
   final _noteController = TextEditingController();
   final _tagController = TextEditingController();
 
@@ -47,10 +56,27 @@ class _AddResourceSheetState extends ConsumerState<AddResourceSheet> {
   final List<String> _tags = [];
   File? _pickedFile;
   String? _uploadedPdfUrl;
+  LinkCheck? _check;
+  String? _problem;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
+    if (widget.existing case final item?) {
+      // Stand-in titles are left empty so there is nothing to delete first.
+      _titleController.text =
+          standInTitles.contains(item.title) ? '' : item.title;
+      _urlController.text = item.url;
+      _noteController.text = item.notes;
+      _tags.addAll(item.tags);
+      // Unsorted means "none chosen", so picking any collection leaves it.
+      _selectedColIds
+          .addAll(item.collectionIds.where((id) => id != unsortedId));
+      _detectedLocation = item.locationName;
+      _latitude = item.latitude;
+      _longitude = item.longitude;
+    }
     if (widget.preselectedCollectionId != null) {
       _selectedColIds.add(widget.preselectedCollectionId!);
     }
@@ -59,7 +85,8 @@ class _AddResourceSheetState extends ConsumerState<AddResourceSheet> {
     }
     if (widget.prefillFile != null) {
       _pickedFile = widget.prefillFile;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _uploadGivenFile(widget.prefillFile!));
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _uploadGivenFile(widget.prefillFile!));
     }
     if (widget.prefillUrl != null) {
       _urlController.text = widget.prefillUrl!;
@@ -67,27 +94,31 @@ class _AddResourceSheetState extends ConsumerState<AddResourceSheet> {
     }
   }
 
-  void _autoSuggestCollection(String url, String? title) {
-    if (widget.preselectedCollectionId != null) return;
-    final text = '$url ${title ?? ''} ${_noteController.text}'.toLowerCase();
-    String? matchedCol;
-    if (text.contains('github.com') || text.contains('gitlab.com') || text.contains('git') || text.contains('code')) {
-      matchedCol = 'col_github';
-    } else if (text.contains('food') || text.contains('recipe') || text.contains('cafe') || text.contains('restaurant') || text.contains('eat')) {
-      matchedCol = 'col_food';
-    } else if (text.contains('design') || text.contains('figma') || text.contains('ui') || text.contains('mobbin') || text.contains('css')) {
-      matchedCol = 'col_design';
-    } else if (text.contains('tutorial') || text.contains('learn') || text.contains('guide') || text.contains('course')) {
-      matchedCol = 'col_learning';
-    }
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _titleController.dispose();
+    _noteController.dispose();
+    _tagController.dispose();
+    super.dispose();
+  }
 
-    if (matchedCol != null) {
-      setState(() {
-        if (!_selectedColIds.contains(matchedCol)) {
-          _selectedColIds.add(matchedCol!);
-        }
-      });
-    }
+  /// Fills in a collection and tags the user has not chosen themselves.
+  void _suggest(String url, String title, [String description = '']) {
+    final filed = autoFile(
+      url: url,
+      title: title,
+      description: description,
+      note: _noteController.text,
+      collections: ref.read(collectionsProvider),
+    );
+    setState(() {
+      if (_selectedColIds.isEmpty) {
+        final known = ref.read(collectionsProvider).map((c) => c.id).toSet();
+        _selectedColIds.addAll(filed.all.where(known.contains));
+      }
+      if (_tags.isEmpty) _tags.addAll(filed.tags);
+    });
   }
 
   Future<void> _uploadGivenFile(File file) async {
@@ -114,22 +145,43 @@ class _AddResourceSheetState extends ConsumerState<AddResourceSheet> {
           _tags.add('pdf');
         }
       });
-      _autoSuggestCollection(fileName, fileName);
+      _suggest(_urlController.text, fileName);
     }
   }
 
   Future<void> _fetchMetadata() async {
-    final url = _urlController.text.trim();
-    if (url.isEmpty || !url.startsWith('http')) return;
-
-    setState(() => _loading = true);
-    final data = await LinkPreviewService().fetchPreview(url);
-    if (mounted) {
-      setState(() {
-        _preview = data;
-        _loading = false;
-      });
-      _autoSuggestCollection(url, data.title);
+    final url = extractUrls(_urlController.text).firstOrNull;
+    if (url == null) {
+      setState(() => _problem = 'That does not look like a link.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _problem = null;
+    });
+    final check = await ref.read(linkPreviewProvider).check(url);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _check = check;
+      _preview = check.status == LinkStatus.broken ? null : check.preview;
+      _problem = switch (check.status) {
+        LinkStatus.broken => check.reason,
+        LinkStatus.unconfirmed => check.preview.source == 'instagram'
+            ? 'Instagram did not share what this is about. '
+                'Add a few words so you can find this later.'
+            : 'The site would not let Stash confirm this link. You can still save it.',
+        LinkStatus.offline =>
+          'Could not check it right now. Stash will try again later.',
+        LinkStatus.ok => null,
+      };
+      // A made-up title such as "Instagram reel" is only a hint, not a value.
+      if (check.status == LinkStatus.ok) {
+        _titleController.text = check.preview.title;
+      }
+    });
+    if (check.status == LinkStatus.ok) {
+      _suggest(url, check.preview.title, check.preview.description);
     }
   }
 
@@ -169,432 +221,446 @@ class _AddResourceSheetState extends ConsumerState<AddResourceSheet> {
     }
   }
 
-  Future<void> _attachCurrentLocation() async {
-    setState(() => _fetchingLocation = true);
+  /// Asks for a place by name, or uses where the phone is now.
+  Future<void> _addLocation() async {
+    final typed =
+        await showAppSheet<String>(context, (_) => const _PlaceSheet());
+    if (typed == null || !mounted) return;
+    setState(() {
+      _fetchingLocation = true;
+      _problem = null;
+    });
+    FoundPlace? place;
     try {
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) {
-        perm = await Geolocator.requestPermission();
-      }
-      if (perm != LocationPermission.denied && perm != LocationPermission.deniedForever) {
-        final pos = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.medium,
-        );
-        final marks = await placemarkFromCoordinates(pos.latitude, pos.longitude);
-        if (marks.isNotEmpty && mounted) {
-          final p = marks.first;
-          setState(() {
-            _latitude = pos.latitude;
-            _longitude = pos.longitude;
-            _detectedLocation = '${p.locality ?? p.subLocality ?? p.name}, ${p.country ?? ''}';
-          });
-        }
-      }
+      place = typed.isEmpty
+          ? await currentPlace()
+          : await ref.read(geocoderProvider)(typed).then(
+              (at) => at == null ? null : FoundPlace(typed, at.$1, at.$2));
     } catch (_) {}
-    if (mounted) {
-      setState(() => _fetchingLocation = false);
-    }
+    if (!mounted) return;
+    setState(() {
+      _fetchingLocation = false;
+      if (place == null) {
+        _problem = typed.isEmpty
+            ? 'Could not get your location.'
+            : 'Could not find "$typed" on the map. Try adding the city.';
+      } else {
+        _detectedLocation = place.name;
+        _latitude = place.latitude;
+        _longitude = place.longitude;
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final collections = ref.watch(collectionsProvider);
-    if (_selectedColIds.isEmpty && collections.isNotEmpty) {
-      _selectedColIds.add(collections.first.id);
-    }
 
-    final bottom = MediaQuery.of(context).viewInsets.bottom;
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottom),
-      child: LiquidGlass(
-        borderRadius: 34,
-        blur: 35,
-        tintColor: const Color(0xDE14141E),
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 28),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return AppSheet(
+      title: widget.existing == null ? 'Save to Stash' : 'Edit item',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Center(
-                child: Container(
-                  width: 38,
-                  height: 4.5,
-                  margin: const EdgeInsets.only(bottom: 18),
-                  decoration: BoxDecoration(
-                    color: const Color(0x55FFFFFF),
-                    borderRadius: BorderRadius.circular(3),
+              Expanded(
+                child: AppField(
+                  controller: _urlController,
+                  placeholder: 'Paste a link',
+                  icon: CupertinoIcons.link,
+                  keyboardType: TextInputType.url,
+                  onSubmitted: (_) => _fetchMetadata(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              _loading
+                  ? const SizedBox.square(
+                      dimension: 52,
+                      child: CupertinoActivityIndicator(color: AppColors.ink),
+                    )
+                  : RoundIconButton(
+                      icon: CupertinoIcons.arrow_right,
+                      label: 'Load preview',
+                      size: 52,
+                      background: AppColors.canvas,
+                      onTap: _fetchMetadata,
+                    ),
+            ],
+          ),
+          if (_problem != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _problem!,
+                  style: AppText.label.copyWith(
+                    color: _check?.status == LinkStatus.unconfirmed ||
+                            _check?.status == LinkStatus.offline
+                        ? AppColors.warning
+                        : AppColors.danger,
                   ),
                 ),
               ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Add Link, Reel or PDF',
-                    style: TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                      letterSpacing: -0.4,
-                    ),
+            ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _preview == null
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: _buildPreview(_preview!),
                   ),
-                  // Cloudflare R2 Upload PDF Button
-                  CupertinoButton(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    onPressed: _uploadingFile ? null : _pickAndUploadPdf,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppColors.appleOrange.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.appleOrange.withValues(alpha: 0.4)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_uploadingFile)
-                            const CupertinoActivityIndicator(radius: 7, color: AppColors.appleOrange)
-                          else
-                            const Icon(CupertinoIcons.cloud_upload_fill, size: 14, color: AppColors.appleOrange),
-                          const SizedBox(width: 5),
-                          Text(
-                            _uploadedPdfUrl != null
-                                ? 'R2 Uploaded ✓'
-                                : (_pickedFile != null ? 'PDF Attached' : 'Upload File'),
-                            style: const TextStyle(
-                              color: AppColors.appleOrange,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: CupertinoTextField(
-                      controller: _urlController,
-                      placeholder: 'Paste Instagram, YouTube, doc link or R2 file...',
-                      placeholderStyle: const TextStyle(color: AppColors.textTertiary),
-                      style: const TextStyle(color: Colors.white),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-                      decoration: BoxDecoration(
-                        color: const Color(0x2EFFFFFF),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0x28FFFFFF)),
-                      ),
-                      onSubmitted: (_) => _fetchMetadata(),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  LiquidGlass(
-                    borderRadius: 14,
-                    blur: 16,
-                    padding: const EdgeInsets.all(12),
-                    tintColor: AppColors.appleBlue.withValues(alpha: 0.35),
-                    onTap: _fetchMetadata,
-                    child: _loading
-                        ? const CupertinoActivityIndicator(radius: 9, color: Colors.white)
-                        : const Icon(CupertinoIcons.arrow_right, color: Colors.white, size: 18),
-                  ),
-                ],
-              ),
-              if (_preview != null) ...[
-                const SizedBox(height: 12),
-                LiquidGlass(
-                  borderRadius: 16,
-                  blur: 16,
-                  padding: const EdgeInsets.all(10),
-                  child: Row(
-                    children: [
-                      if (_preview!.thumbnailUrl.isNotEmpty)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: Image.network(
-                            _preview!.thumbnailUrl,
-                            width: 52,
-                            height: 52,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(CupertinoIcons.link, size: 36),
-                          ),
-                        )
-                      else
-                        Container(
-                          width: 52,
-                          height: 52,
-                          decoration: BoxDecoration(
-                            color: const Color(0x33FFFFFF),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(CupertinoIcons.link, color: AppColors.appleBlue),
-                        ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _preview!.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: AppColors.textPrimary,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                              ),
-                            ),
-                            if (_preview!.description.isNotEmpty) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                _preview!.description,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: AppColors.textTertiary, fontSize: 11),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Collections (Select Multiple)',
-                    style: TextStyle(color: AppColors.textTertiary, fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                  Text(
-                    '${_selectedColIds.length} selected',
-                    style: const TextStyle(color: AppColors.appleBlue, fontSize: 11, fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 38,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: collections.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final col = collections[i];
-                    final isSel = _selectedColIds.contains(col.id);
-                    return GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          if (isSel) {
-                            if (_selectedColIds.length > 1) {
-                              _selectedColIds.remove(col.id);
-                            }
-                          } else {
-                            _selectedColIds.add(col.id);
-                          }
-                        });
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: isSel ? AppColors.appleBlue : const Color(0x2EFFFFFF),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isSel ? AppColors.appleBlue : Colors.transparent,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              CupertinoIcons.folder_fill,
-                              size: 14,
-                              color: isSel ? Colors.white : AppColors.appleLime,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              col.name,
-                              style: TextStyle(
-                                color: isSel ? Colors.white : AppColors.textSecondary,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12,
-                              ),
-                            ),
-                            if (isSel) ...[
-                              const SizedBox(width: 4),
-                              const Icon(CupertinoIcons.checkmark_alt, size: 12, color: Colors.white),
-                            ],
-                          ],
-                        ),
-                      ),
-                    );
-                  },
+          ),
+          if (widget.existing != null || _preview != null) ...[
+            const SizedBox(height: 10),
+            AppField(
+              controller: _titleController,
+              placeholder: _check?.status == LinkStatus.unconfirmed ||
+                      standInTitles.contains(widget.existing?.title)
+                  ? 'What is it about?'
+                  : 'Title',
+              icon: CupertinoIcons.textformat,
+            ),
+          ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton(
+                  label: _uploadedPdfUrl != null
+                      ? 'File uploaded'
+                      : (_pickedFile != null ? 'File attached' : 'Upload file'),
+                  icon: _pickedFile != null
+                      ? CupertinoIcons.checkmark_alt
+                      : CupertinoIcons.paperclip,
+                  style: AppButtonStyle.soft,
+                  height: 48,
+                  loading: _uploadingFile,
+                  onTap: _pickAndUploadPdf,
                 ),
               ),
-              const SizedBox(height: 14),
-              CupertinoTextField(
-                controller: _noteController,
-                placeholder: 'Add quick notes, shortcuts, or key takeaways...',
-                placeholderStyle: const TextStyle(color: AppColors.textTertiary),
-                style: const TextStyle(color: Colors.white),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                decoration: BoxDecoration(
-                  color: const Color(0x2EFFFFFF),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0x28FFFFFF)),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: CupertinoTextField(
-                      controller: _tagController,
-                      placeholder: '+ Add tag (press enter)',
-                      placeholderStyle: const TextStyle(color: AppColors.textTertiary),
-                      style: const TextStyle(color: Colors.white),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: const Color(0x2EFFFFFF),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: const Color(0x28FFFFFF)),
-                      ),
-                      onSubmitted: (val) {
-                        final t = val.trim().toLowerCase();
-                        if (t.isNotEmpty && !_tags.contains(t)) {
-                          setState(() => _tags.add(t));
-                        }
-                        _tagController.clear();
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  CupertinoButton(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    onPressed: _fetchingLocation ? null : _attachCurrentLocation,
-                    child: Row(
-                      children: [
-                        const Icon(CupertinoIcons.location_solid, size: 16, color: AppColors.appleGreen),
-                        const SizedBox(width: 4),
-                        Text(
-                          _detectedLocation != null ? 'Tagged' : 'Location',
-                          style: const TextStyle(color: AppColors.appleGreen, fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (_tags.isNotEmpty || _detectedLocation != null) ...[
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    if (_detectedLocation != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: AppColors.appleGreen.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.appleGreen.withValues(alpha: 0.4)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(CupertinoIcons.location_solid, size: 12, color: AppColors.appleGreen),
-                            const SizedBox(width: 4),
-                            Text(_detectedLocation!, style: const TextStyle(fontSize: 11, color: AppColors.appleGreen)),
-                            const SizedBox(width: 6),
-                            GestureDetector(
-                              onTap: () => setState(() => _detectedLocation = null),
-                              child: const Icon(CupertinoIcons.clear_circled_solid, size: 12, color: AppColors.appleGreen),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ..._tags.map(
-                      (tag) => Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: AppColors.appleBlue.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.appleBlue.withValues(alpha: 0.4)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text('#$tag', style: const TextStyle(fontSize: 11, color: AppColors.appleBlue)),
-                            const SizedBox(width: 6),
-                            GestureDetector(
-                              onTap: () => setState(() => _tags.remove(tag)),
-                              child: const Icon(CupertinoIcons.clear_circled_solid, size: 12, color: AppColors.appleBlue),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 20),
-              LiquidGlassButton(
-                height: 52,
-                borderRadius: 18,
-                backgroundColor: AppColors.appleBlue.withValues(alpha: 0.5),
-                onPressed: _save,
-                child: const Text(
-                  'Save to STASH Vault',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 16,
-                    letterSpacing: -0.3,
-                  ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: AppButton(
+                  label: _detectedLocation != null
+                      ? 'Location added'
+                      : 'Add location',
+                  icon: _detectedLocation != null
+                      ? CupertinoIcons.checkmark_alt
+                      : CupertinoIcons.location,
+                  style: AppButtonStyle.soft,
+                  height: 48,
+                  loading: _fetchingLocation,
+                  onTap: _addLocation,
                 ),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              Expanded(child: Text('Collections', style: AppText.label)),
+              Text(
+                _selectedColIds.isEmpty
+                    ? (widget.existing == null ? 'Chosen for you' : 'Unsorted')
+                    : '${_selectedColIds.length} selected',
+                style: AppText.label,
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final col in collections)
+                if (col.id != unsortedId)
+                  AppChip(
+                    label: col.name,
+                    icon: _selectedColIds.contains(col.id)
+                        ? CupertinoIcons.checkmark_alt
+                        : collectionIcon(col),
+                    selected: _selectedColIds.contains(col.id),
+                    background: AppColors.tone(col.colorIndex),
+                    onTap: () => setState(() {
+                      if (!_selectedColIds.remove(col.id)) {
+                        _selectedColIds.add(col.id);
+                      }
+                    }),
+                  ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          AppField(
+            controller: _noteController,
+            placeholder: 'Note',
+            icon: CupertinoIcons.pencil,
+          ),
+          const SizedBox(height: 10),
+          AppField(
+            controller: _tagController,
+            placeholder: 'Add a tag and press enter',
+            icon: CupertinoIcons.number,
+            onSubmitted: (_) => setState(_commitTag),
+          ),
+          if (_tags.isNotEmpty || _detectedLocation != null) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (_detectedLocation != null)
+                  RemovableTag(
+                    label: _detectedLocation!,
+                    icon: CupertinoIcons.location_solid,
+                    onRemove: () => setState(() {
+                      _detectedLocation = null;
+                      _latitude = null;
+                      _longitude = null;
+                    }),
+                  ),
+                for (final tag in _tags)
+                  RemovableTag(
+                    label: '#$tag',
+                    onRemove: () => setState(() => _tags.remove(tag)),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 24),
+          AppButton(label: 'Save', loading: _saving, onTap: _save),
+        ],
       ),
     );
   }
 
-  void _save() async {
-    final url = _urlController.text.trim();
-    if (url.isEmpty || _selectedColIds.isEmpty) return;
+  Widget _buildPreview(LinkPreviewData preview) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.canvas,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+      ),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadius.thumb),
+            child: SizedBox.square(
+              dimension: 60,
+              child: NetImage(
+                url: preview.thumbnailUrl,
+                icon: CupertinoIcons.link,
+                tone: AppColors.sourceTone(preview.source),
+              ),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  preview.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.bodyStrong,
+                ),
+                if (preview.description.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    preview.description,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.label,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-    final primaryColId = _selectedColIds.first;
-    final isUntriaged = _tags.isEmpty && _noteController.text.trim().isEmpty;
+  void _commitTag() {
+    final t = _tagController.text.trim().toLowerCase().replaceFirst('#', '');
+    if (t.isNotEmpty && !_tags.contains(t)) _tags.add(t);
+    _tagController.clear();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final typed = _urlController.text.trim();
+    final urls = extractUrls(typed);
+    if (urls.isEmpty) {
+      setState(() => _problem = 'Paste a link first.');
+      return;
+    }
+    final intake = ref.read(linkIntakeProvider);
+    final container = ProviderScope.containerOf(context, listen: false);
+
+    // Several links at once are checked and filed on their own.
+    if (urls.length > 1) {
+      setState(() => _saving = true);
+      final results = await intake.addFromText(typed);
+      final added = results.where((r) => r.isNew).length;
+      if (mounted) Navigator.pop(context);
+      showNotice('Saved $added of ${results.length} links');
+      return;
+    }
+
+    final url = urls.single;
+    final existing = widget.existing;
+    final twin = intake.findExisting(url);
+    if (twin != null && twin.id != existing?.id) {
+      setState(() =>
+          _problem = 'Already saved in ${collectionNameOf(container, twin)}.');
+      return;
+    }
+
+    // Check a link that was never checked, or was changed since. A broken link
+    // stops the first tap; a second tap saves it anyway.
+    final isFile = _pickedFile != null;
+    if (!isFile &&
+        url != existing?.url &&
+        _check?.url != url &&
+        _checkedUrl != url) {
+      setState(() => _saving = true);
+      await _fetchMetadata();
+      if (!mounted) return;
+      _checkedUrl = url;
+      setState(() => _saving = false);
+      if (_check?.status == LinkStatus.broken) {
+        setState(() =>
+            _problem = '${_check!.reason} Tap Save again to keep it anyway.');
+        return;
+      }
+    }
+
+    setState(() => _saving = true);
+    _commitTag();
+    // Nothing chosen: file it by the words typed here.
+    if (_selectedColIds.isEmpty) _suggest(url, _titleController.text);
+    if (_latitude == null && existing == null) {
+      final place = await findPlace(
+        ref.read(geocoderProvider),
+        url: _check?.url ?? url,
+        text: [
+          _noteController.text,
+          _titleController.text,
+          _preview?.description ?? '',
+        ].join('\n'),
+        aboutPlaces: const {'food', 'travel', 'shopping'}.any(_tags.contains),
+      );
+      if (!mounted) return;
+      _detectedLocation = place?.name;
+      _latitude = place?.latitude;
+      _longitude = place?.longitude;
+    }
+    final collectionIds = _selectedColIds.isNotEmpty
+        ? [..._selectedColIds]
+        : [await ref.read(collectionsProvider.notifier).ensureUnsorted()];
+    final fileName = _pickedFile?.path.split(Platform.pathSeparator).last;
+    final title = _titleController.text.trim();
+    final preview = _preview;
+    final sameLink = existing != null && existing.url == url && preview == null;
+    final broken = _check?.status == LinkStatus.broken;
 
     final resource = ResourceModel(
-      id: const Uuid().v4(),
-      collectionId: primaryColId,
-      collectionIds: _selectedColIds,
-      url: url,
-      title: _preview?.title ?? (_pickedFile != null ? _pickedFile!.path.split(Platform.pathSeparator).last : url),
-      description: _preview?.description ?? '',
-      thumbnailUrl: _preview?.thumbnailUrl ?? '',
-      type: _pickedFile != null ? ResourceType.document : (_preview?.type ?? ResourceModel.detectType(url)),
-      source: _pickedFile != null ? 'pdf' : (_preview?.source ?? ResourceModel.detectSource(url)),
-      createdAt: DateTime.now(),
+      id: existing?.id ?? const Uuid().v4(),
+      collectionId: collectionIds.first,
+      collectionIds: collectionIds,
+      url: preview != null ? (_check?.url ?? url) : url,
+      title: title.isNotEmpty
+          ? title
+          : (fileName ?? preview?.title ?? existing?.title ?? url),
+      description: sameLink ? existing.description : preview?.description ?? '',
+      thumbnailUrl:
+          sameLink ? existing.thumbnailUrl : preview?.thumbnailUrl ?? '',
+      type: isFile
+          ? ResourceType.document
+          : sameLink
+              ? existing.type
+              : preview?.type ?? ResourceModel.detectType(url),
+      source: isFile
+          ? 'pdf'
+          : sameLink
+              ? existing.source
+              : preview?.source ?? ResourceModel.detectSource(url),
+      createdAt: existing?.createdAt ?? DateTime.now(),
       notes: _noteController.text.trim(),
-      tags: _tags,
+      tags: [..._tags],
       locationName: _detectedLocation,
-      latitude: _latitude,
-      longitude: _longitude,
-      processingState: isUntriaged ? 'needs_review' : 'organized',
+      latitude: _detectedLocation == null ? null : _latitude,
+      longitude: _detectedLocation == null ? null : _longitude,
+      isFavorite: existing?.isFavorite ?? false,
+      processingState: _check?.status == LinkStatus.offline
+          ? 'pending'
+          : broken || collectionIds.first == unsortedId
+              ? 'needs_review'
+              : 'organized',
     );
 
     await ref.read(resourcesProvider.notifier).addResource(resource);
     if (mounted) Navigator.pop(context);
+    showNotice(existing != null
+        ? 'Changes saved'
+        : 'Saved to ${collectionNameOf(container, resource)}');
+  }
+
+  String? _checkedUrl;
+}
+
+/// Returns the typed place, or an empty string for "where I am now".
+class _PlaceSheet extends StatefulWidget {
+  const _PlaceSheet();
+
+  @override
+  State<_PlaceSheet> createState() => _PlaceSheetState();
+}
+
+class _PlaceSheetState extends State<_PlaceSheet> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _done() {
+    final text = _controller.text.trim();
+    if (text.isNotEmpty) Navigator.pop(context, text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppSheet(
+      title: 'Where is it?',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppField(
+            controller: _controller,
+            placeholder: 'Place and city, e.g. Charminar, Hyderabad',
+            icon: CupertinoIcons.location,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _done(),
+          ),
+          const SizedBox(height: 12),
+          AppButton(label: 'Find on map', onTap: _done),
+          const SizedBox(height: 10),
+          AppButton(
+            label: 'Use where I am now',
+            icon: CupertinoIcons.location_fill,
+            style: AppButtonStyle.soft,
+            onTap: () => Navigator.pop(context, ''),
+          ),
+        ],
+      ),
+    );
   }
 }

@@ -1,13 +1,11 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../core/models/resource.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/theme/glass_components.dart';
+import '../../core/theme/components.dart';
+import '../../core/theme/resource_components.dart';
+import '../add/item_actions.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -68,328 +66,136 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
     final sortedTags = allTags.toList()..sort();
 
-    return SafeArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── Header ───────────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Search',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
-                        letterSpacing: -1.0,
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: AppColors.appleBlue.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: AppColors.appleBlue.withValues(alpha: 0.4),
-                          width: 0.8,
-                        ),
-                      ),
-                      child: Text(
-                        '${results.length} found',
-                        style: const TextStyle(
-                          color: AppColors.appleBlue,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
+    final side = AppLayout.side(context, max: AppLayout.maxReading);
+    final filtering = _sourceFilter != 'all' ||
+        _stateFilter != 'all' ||
+        _selectedTag != null ||
+        _query.isNotEmpty;
 
-                // ── GlassSearchBar ────────────────────────────────
-                GlassSearchBar(
-                  controller: _searchController,
-                  placeholder: 'Titles, links, tags, or notes...',
-                  onChanged: (val) => setState(() => _query = val),
-                ),
-                const SizedBox(height: 12),
-
-                // ── Source filter chips ───────────────────────────
-                SizedBox(
-                  height: 34,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _sources.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (_, i) {
-                      final src = _sources[i];
-                      final isSel = src == _sourceFilter;
-                      return GlassChip(
-                        label: src.toUpperCase(),
-                        selected: isSel,
-                        onTap: () => setState(() => _sourceFilter = src),
-                      );
-                    },
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        SliverSafeArea(
+          bottom: false,
+          sliver: SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 12, side, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                children: [
+                  ScreenTitle(
+                    title: 'Search',
+                    trailing: Text(
+                      '${results.length} ${results.length == 1 ? 'item' : 'items'}',
+                      style: AppText.label,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-
-                // ── State filter chips ────────────────────────────
-                SizedBox(
-                  height: 30,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _states.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (_, i) {
-                      final state = _states[i];
-                      final isSel = state == _stateFilter;
-                      final label = state == 'all'
-                          ? 'All States'
-                          : state == 'needs_review'
-                              ? 'Needs Review'
-                              : 'Organized';
-                      final labelIcon = state == 'needs_review'
-                          ? CupertinoIcons.exclamationmark_triangle
-                          : state == 'organized'
-                              ? CupertinoIcons.checkmark_circle
-                              : null;
-                      return GlassChip(
-                        label: label,
-                        selected: isSel,
-                        icon: labelIcon != null ? Icon(labelIcon, size: 12) : null,
-                        onTap: () => setState(() => _stateFilter = state),
-                      );
-                    },
+                  const SizedBox(height: 16),
+                  AppField(
+                    controller: _searchController,
+                    placeholder: 'Titles, links, tags or notes',
+                    search: true,
+                    fill: AppColors.surface,
+                    onChanged: (val) => setState(() => _query = val),
                   ),
-                ),
-
-                // ── Tag chips ─────────────────────────────────────
-                if (sortedTags.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    height: 30,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: sortedTags.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 6),
-                      itemBuilder: (_, i) {
-                        final tag = sortedTags[i];
-                        final isSel = _selectedTag == tag;
-                        return GlassChip(
-                          label: '#$tag',
-                          selected: isSel,
-                          onTap: () => setState(() {
-                            _selectedTag = isSel ? null : tag;
-                          }),
-                        );
-                      },
-                    ),
+                  const SizedBox(height: 12),
+                  SegmentedSwitch(
+                    labels: const ['All', 'Needs review', 'Organized'],
+                    selected: _states.indexOf(_stateFilter),
+                    onChanged: (i) => setState(() => _stateFilter = _states[i]),
                   ),
                 ],
+              ),
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.only(top: 12),
+          sliver: SliverToBoxAdapter(
+            child: ChipRow(
+              side: side,
+              children: [
+                for (final src in _sources)
+                  AppChip(
+                    label: src == 'all' ? 'All sources' : sourceLabel(src),
+                    selected: src == _sourceFilter,
+                    onTap: () => setState(() => _sourceFilter = src),
+                  ),
               ],
             ),
           ),
-
-          // ── Results ───────────────────────────────────────────────
-          Expanded(
-            child: results.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(CupertinoIcons.search,
-                            size: 48, color: AppColors.textTertiary),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'No matching items found',
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          'Try a different keyword or filter',
-                          style: TextStyle(
-                              color: AppColors.textTertiary, fontSize: 13),
-                        ),
-                        if (_sourceFilter != 'all' ||
-                            _selectedTag != null ||
-                            _query.isNotEmpty) ...[
-                          const SizedBox(height: 14),
-                          GlassButton.custom(
-                            height: 38,
-                            shape: const LiquidRoundedRectangle(borderRadius: 12),
-                            onTap: () {
-                              _searchController.clear();
-                              setState(() {
-                                _query = '';
-                                _sourceFilter = 'all';
-                                _stateFilter = 'all';
-                                _selectedTag = null;
-                              });
-                            },
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 16),
-                              child: Text(
-                                'Reset Filters',
-                                style: TextStyle(
-                                    color: Colors.white, fontSize: 13),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 120),
-                    physics: const BouncingScrollPhysics(),
-                    itemCount: results.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (context, i) =>
-                        _SearchResultTile(resource: results[i]),
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SearchResultTile extends StatelessWidget {
-  final ResourceModel resource;
-  const _SearchResultTile({required this.resource});
-
-  @override
-  Widget build(BuildContext context) {
-    return GlassContainer.card(
-      quality: GlassQuality.standard,
-      child: CupertinoButton(
-        padding: EdgeInsets.zero,
-        onPressed: () async {
-          final uri = Uri.tryParse(resource.url);
-          if (uri != null && await canLaunchUrl(uri)) {
-            await launchUrl(uri);
-          }
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Thumbnail or source box
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 52,
-                  height: 52,
-                  child: resource.thumbnailUrl.isNotEmpty
-                      ? CachedNetworkImage(
-                          imageUrl: resource.thumbnailUrl,
-                          fit: BoxFit.cover,
-                          errorWidget: (_, __, ___) => _sourceBox(),
-                        )
-                      : _sourceBox(),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      resource.title.isNotEmpty ? resource.title : resource.url,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      resource.url,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.textTertiary,
-                        fontSize: 12,
-                      ),
-                    ),
-                    if (resource.notes.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        resource.notes,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 11.5,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ],
-                    if (resource.tags.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 4,
-                        runSpacing: 4,
-                        children: resource.tags.take(3).map((t) {
-                          return Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0x22FFFFFF),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              '#$t',
-                              style: const TextStyle(
-                                  color: AppColors.textTertiary, fontSize: 10),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+        ),
+        if (sortedTags.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.only(top: 8),
+            sliver: SliverToBoxAdapter(
+              child: ChipRow(
+                side: side,
                 children: [
-                  Icon(resource.sourceVectorIcon,
-                      size: 17, color: AppColors.appleLime),
-                  const SizedBox(height: 5),
-                  ProcessingStateBadge(state: resource.processingState),
+                  for (final tag in sortedTags)
+                    AppChip(
+                      label: '#$tag',
+                      selected: _selectedTag == tag,
+                      onTap: () => setState(() {
+                        _selectedTag = _selectedTag == tag ? null : tag;
+                      }),
+                    ),
                 ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _sourceBox() {
-    return Container(
-      color: const Color(0x381C1C28),
-      child: Center(
-        child: Icon(resource.sourceVectorIcon,
-            size: 22, color: AppColors.appleLime),
-      ),
+        if (results.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: AppLayout.navClearance),
+              child: EmptyState(
+                icon: CupertinoIcons.search,
+                title: filtering ? 'No matches' : 'Nothing to search yet',
+                message: filtering
+                    ? 'Try a different keyword or clear the filters.'
+                    : 'Items you save will show up here.',
+                action: filtering
+                    ? AppButton(
+                        label: 'Clear filters',
+                        style: AppButtonStyle.soft,
+                        height: 46,
+                        onTap: () {
+                          _searchController.clear();
+                          setState(() {
+                            _query = '';
+                            _sourceFilter = 'all';
+                            _stateFilter = 'all';
+                            _selectedTag = null;
+                          });
+                        },
+                      )
+                    : null,
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding:
+                EdgeInsets.fromLTRB(side, 16, side, AppLayout.navClearance),
+            sliver: SliverList.separated(
+              itemCount: results.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (_, i) {
+                final r = results[i];
+                return ResourceTile(
+                  resource: r,
+                  trailing: ItemMenuButton(item: r),
+                  meta: [
+                    if (r.processingState != 'organized')
+                      processingPill(r.processingState),
+                    for (final t in r.tags.take(3)) StatusPill(label: '#$t'),
+                  ],
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 }

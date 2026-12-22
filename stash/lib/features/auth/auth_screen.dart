@@ -1,26 +1,30 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/services/biometric_service.dart';
 import '../../core/services/supabase_service.dart';
+import '../../core/services/sync_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/components.dart';
 import '../home/home_screen.dart';
+import '../../core/theme/stash_art.dart';
 
-class AuthScreen extends StatefulWidget {
+class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key});
 
   @override
-  State<AuthScreen> createState() => _AuthScreenState();
+  ConsumerState<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends State<AuthScreen> {
+class _AuthScreenState extends ConsumerState<AuthScreen> {
   int _selectedSegment = 0; // 0 = Sign In, 1 = Sign Up
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _usernameController = TextEditingController();
   bool _isLoading = false;
   String? _errorMessage;
+  String? _notice;
   bool _canCheckBiometrics = false;
 
   bool get _isSignUp => _selectedSegment == 1;
@@ -58,304 +62,201 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return GlassScaffold(
-      background: _buildGradientBackground(),
-      statusBarStyle: GlassStatusBarStyle.light,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              const SizedBox(height: 32),
-
-              // ── App Icon ────────────────────────────────────────
-              GlassContainer.card(
-                quality: GlassQuality.standard,
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Container(
-                    width: 54,
-                    height: 54,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [AppColors.appleLime, AppColors.appleEmerald],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(16),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppColors.appleLime.withValues(alpha: 0.4),
-                          blurRadius: 18,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: const Icon(
-                      CupertinoIcons.square_stack_3d_up_fill,
-                      color: Colors.black,
-                      size: 28,
+    final wide = MediaQuery.sizeOf(context).width >= 840;
+    final form = _buildForm(context);
+    return Scaffold(
+      backgroundColor: wide ? AppColors.canvas : AppColors.lime,
+      body: wide
+          ? Row(
+              children: [
+                const Expanded(
+                  child: ColoredBox(
+                    color: AppColors.lime,
+                    child: SafeArea(
+                      child:
+                          Center(child: SizedBox(width: 460, child: _Intro())),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 20),
-
-              // ── Branding ─────────────────────────────────────────
-              const Text(
-                'STASH',
-                style: TextStyle(
-                  fontSize: 34,
-                  fontWeight: FontWeight.w900,
-                  color: AppColors.textPrimary,
-                  letterSpacing: -1.2,
-                ),
-              ),
-              const SizedBox(height: 6),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: Text(
-                  _isSignUp
-                      ? 'Create your private cloud vault'
-                      : 'Welcome back to your smart vault',
-                  key: ValueKey(_isSignUp),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: AppColors.textTertiary,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 28),
-
-              // ── Sign In / Sign Up Segmented Control ───────────────
-              GlassSegmentedControl(
-                segments: const [
-                  GlassSegment(label: 'Sign In'),
-                  GlassSegment(label: 'Sign Up'),
-                ],
-                selectedIndex: _selectedSegment,
-                onSegmentSelected: (i) => setState(() {
-                  _selectedSegment = i;
-                  _errorMessage = null;
-                }),
-                quality: GlassQuality.standard,
-              ),
-              const SizedBox(height: 22),
-
-              // ── Error banner ──────────────────────────────────────
-              if (_errorMessage != null) ...[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.applePink.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: AppColors.applePink.withValues(alpha: 0.4),
-                      width: 0.8,
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      child: SizedBox(width: 460, child: form),
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      const Icon(CupertinoIcons.exclamationmark_circle,
-                          color: AppColors.applePink, size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _errorMessage!,
-                          style: const TextStyle(
-                            color: AppColors.applePink,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
-                const SizedBox(height: 14),
               ],
-
-              // ── Username field (Sign Up only) ─────────────────────
-              AnimatedSize(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: _isSignUp
-                    ? Column(
-                        children: [
-                          GlassTextField(
-                            controller: _usernameController,
-                            placeholder: 'Username',
-                            prefixIcon: const Icon(CupertinoIcons.person,
-                                size: 17, color: AppColors.textTertiary),
-                            keyboardType: TextInputType.text,
-                            textInputAction: TextInputAction.next,
-                          ),
-                          const SizedBox(height: 10),
-                        ],
-                      )
-                    : const SizedBox.shrink(),
-              ),
-
-              // ── Email field ───────────────────────────────────────
-              GlassTextField(
-                controller: _emailController,
-                placeholder: 'Email address',
-                prefixIcon: const Icon(CupertinoIcons.mail,
-                    size: 17, color: AppColors.textTertiary),
-                keyboardType: TextInputType.emailAddress,
-                textInputAction: TextInputAction.next,
-              ),
-              const SizedBox(height: 10),
-
-              // ── Password field ────────────────────────────────────
-              GlassPasswordField(
-                controller: _passwordController,
-                placeholder: 'Password',
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _isLoading ? null : _authenticate(),
-              ),
-              const SizedBox(height: 20),
-
-              // ── Submit Button ─────────────────────────────────────
-              SizedBox(
-                width: double.infinity,
-                child: GlassButton.custom(
-                  width: double.infinity,
-                  height: 50,
-                  shape: const LiquidRoundedRectangle(borderRadius: 16),
-                  onTap: _isLoading ? () {} : _authenticate,
-                  child: _isLoading
-                      ? const CupertinoActivityIndicator(radius: 10, color: Colors.white)
-                      : Text(
-                          _isSignUp ? 'Create Vault Account' : 'Sign In to STASH',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
-                ),
-              ),
-
-              // ── Fingerprint Button (Sign In only) ─────────────────
-              if (_canCheckBiometrics && !_isSignUp) ...[
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: GlassButton.custom(
-                    width: double.infinity,
-                    height: 48,
-                    shape: const LiquidRoundedRectangle(borderRadius: 16),
-                    glowColor: AppColors.appleLime,
-                    onTap: _unlockWithBiometrics,
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+            )
+          : LayoutBuilder(
+              builder: (context, box) => SingleChildScrollView(
+                physics: const ClampingScrollPhysics(),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: box.maxHeight),
+                  child: IntrinsicHeight(
+                    child: Column(
                       children: [
-                        Icon(Icons.fingerprint,
-                            color: AppColors.appleLime, size: 22),
-                        SizedBox(width: 8),
-                        Text(
-                          'Unlock with Fingerprint',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13.5,
+                        Expanded(
+                          child: SafeArea(
+                            bottom: false,
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 520),
+                                child: _Intro(compact: box.maxHeight < 760),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Container(
+                          width: double.infinity,
+                          decoration: const BoxDecoration(
+                            color: AppColors.canvas,
+                            borderRadius: BorderRadius.vertical(
+                              top: Radius.circular(AppRadius.panel),
+                            ),
+                          ),
+                          child: SafeArea(
+                            top: false,
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 520),
+                                child: form,
+                              ),
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
                 ),
-              ],
-
-              // ── Offline / Guest Link ───────────────────────────────
-              const SizedBox(height: 14),
-              CupertinoButton(
-                padding: EdgeInsets.zero,
-                onPressed: () => Navigator.pushReplacement(
-                  context,
-                  CupertinoPageRoute(builder: (_) => const HomeScreen()),
-                ),
-                child: const Text(
-                  'Continue with Local Offline Vault →',
-                  style: TextStyle(
-                    color: AppColors.textTertiary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
               ),
-              const SizedBox(height: 20),
-            ],
-          ),
-        ),
-      ),
+            ),
     );
   }
 
-  Widget _buildGradientBackground() {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Container(color: AppColors.bg),
-        Positioned(
-          top: -80,
-          left: -60,
-          child: Container(
-            width: 320,
-            height: 320,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  AppColors.appleLime.withValues(alpha: 0.22),
-                  Colors.transparent,
-                ],
+  Widget _buildForm(BuildContext context) {
+    final tone = _errorMessage != null ? AppColors.danger : AppColors.positive;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SegmentedSwitch(
+            labels: const ['Sign in', 'Sign up'],
+            selected: _selectedSegment,
+            onChanged: (i) => setState(() {
+              _selectedSegment = i;
+              _errorMessage = null;
+            }),
+          ),
+          const SizedBox(height: 16),
+          if (_errorMessage ?? _notice case final message?) ...[
+            Semantics(
+              liveRegion: true,
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _errorMessage != null
+                      ? AppColors.dangerSoft
+                      : AppColors.positiveSoft,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                        _errorMessage != null
+                            ? CupertinoIcons.exclamationmark_circle
+                            : CupertinoIcons.mail,
+                        color: tone,
+                        size: 18),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        message,
+                        style: AppText.label.copyWith(color: tone),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _isSignUp
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: AppField(
+                      controller: _usernameController,
+                      placeholder: 'Username',
+                      icon: CupertinoIcons.person,
+                      fill: AppColors.surface,
+                      textInputAction: TextInputAction.next,
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+          AppField(
+            controller: _emailController,
+            placeholder: 'Email address',
+            icon: CupertinoIcons.mail,
+            fill: AppColors.surface,
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.next,
+          ),
+          const SizedBox(height: 10),
+          AppField(
+            controller: _passwordController,
+            placeholder: 'Password',
+            icon: CupertinoIcons.lock,
+            fill: AppColors.surface,
+            obscure: true,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _isLoading ? null : _authenticate(),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton(
+                  label: _isSignUp ? 'Create account' : 'Sign in',
+                  loading: _isLoading,
+                  onTap: _authenticate,
+                ),
+              ),
+              if (_canCheckBiometrics && !_isSignUp) ...[
+                const SizedBox(width: 8),
+                RoundIconButton(
+                  icon: Icons.fingerprint,
+                  label: 'Unlock with fingerprint',
+                  size: 54,
+                  onTap: _unlockWithBiometrics,
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
+          Pressable(
+            onTap: () => Navigator.pushReplacement(
+              context,
+              CupertinoPageRoute(builder: (_) => const HomeScreen()),
+            ),
+            radius: AppRadius.pill,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                'Continue offline',
+                textAlign: TextAlign.center,
+                style: AppText.bodyStrong,
               ),
             ),
           ),
-        ),
-        Positioned(
-          bottom: -60,
-          right: -60,
-          child: Container(
-            width: 340,
-            height: 340,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  AppColors.appleIndigo.withValues(alpha: 0.26),
-                  Colors.transparent,
-                ],
-              ),
-            ),
-          ),
-        ),
-        Positioned(
-          top: 240,
-          right: -40,
-          child: Container(
-            width: 220,
-            height: 220,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  AppColors.appleEmerald.withValues(alpha: 0.14),
-                  Colors.transparent,
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -371,50 +272,80 @@ class _AuthScreenState extends State<AuthScreen> {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _notice = null;
     });
 
     try {
-      if (!SupabaseService.instance.isInitialized) {
-        await Future.delayed(const Duration(milliseconds: 500));
-        if (mounted) {
-          Navigator.pushReplacement(
-            context,
-            CupertinoPageRoute(builder: (_) => const HomeScreen()),
-          );
-        }
+      final cloud = SupabaseService.instance;
+      if (!cloud.isInitialized) {
+        setState(() => _errorMessage =
+            'Accounts are not set up in this version yet. You can continue offline.');
         return;
       }
-
       if (_isSignUp) {
-        final res = await SupabaseService.instance.signUp(
+        final signedIn = await cloud.signUp(
           email: email,
           password: password,
           username: _usernameController.text.trim(),
         );
-        if (res?.user != null && mounted) {
-          Navigator.pushReplacement(
-            context,
-            CupertinoPageRoute(builder: (_) => const HomeScreen()),
-          );
+        if (!mounted) return;
+        if (!signedIn) {
+          setState(() {
+            _selectedSegment = 0;
+            _notice = 'We sent a link to $email. Open it, then sign in here.';
+          });
+          return;
         }
       } else {
-        final res = await SupabaseService.instance.signIn(
-          email: email,
-          password: password,
-        );
-        if (res?.user != null && mounted) {
-          Navigator.pushReplacement(
-            context,
-            CupertinoPageRoute(builder: (_) => const HomeScreen()),
-          );
-        }
+        await cloud.signIn(email: email, password: password);
+        if (!mounted) return;
       }
+      ref.read(syncProvider.notifier).sync();
+      Navigator.pushReplacement(
+        context,
+        CupertinoPageRoute(builder: (_) => const HomeScreen()),
+      );
+    } on AuthRetryableFetchException {
+      setState(() => _errorMessage =
+          'Could not reach the server. Check your internet and try again.');
     } on AuthException catch (e) {
       setState(() => _errorMessage = e.message);
     } catch (e) {
-      setState(() => _errorMessage = e.toString());
+      debugPrint('[Auth] $e');
+      setState(() => _errorMessage = 'Something went wrong. Please try again.');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+}
+
+/// Wordmark, artwork and headline shown above (or beside) the form.
+class _Intro extends StatelessWidget {
+  /// Shrinks the artwork so the form stays in view on short screens.
+  final bool compact;
+  const _Intro({this.compact = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(24, 16, 24, compact ? 20 : 28),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Stash', style: AppText.title.copyWith(fontSize: 24)),
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: compact ? 12 : 20),
+            child: Center(
+              child: SizedBox(
+                height: compact ? 130 : 236,
+                child: const FittedBox(child: StashArt()),
+              ),
+            ),
+          ),
+          Text('Save it once.\nFind it later.', style: AppText.display),
+        ],
+      ),
+    );
   }
 }

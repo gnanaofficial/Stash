@@ -1,10 +1,11 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import '../../core/models/place.dart';
 import '../../core/providers/places_provider.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/components.dart';
+import '../../core/theme/resource_components.dart';
 import 'place_detail_screen.dart';
 
 class ExploreScreen extends ConsumerStatefulWidget {
@@ -20,13 +21,20 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
 
-  final _categories = ['All', 'Food', 'Cafe', 'Shopping', 'Experience', 'Hotel'];
+  final _categories = [
+    'All',
+    'Food',
+    'Cafe',
+    'Shopping',
+    'Experience',
+    'Hotel'
+  ];
   final Map<String, IconData> _categoryIcons = {
     'All': CupertinoIcons.globe,
-    'Food': CupertinoIcons.heart_circle_fill,
+    'Food': Icons.restaurant,
     'Cafe': Icons.local_cafe,
     'Shopping': CupertinoIcons.bag_fill,
-    'Experience': CupertinoIcons.sparkles,
+    'Experience': CupertinoIcons.ticket_fill,
     'Hotel': CupertinoIcons.bed_double_fill,
   };
   final _prices = ['All', '\$', '\$\$', '\$\$\$'];
@@ -41,7 +49,8 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     return all.where((p) {
       final matchCat = _selectedCategory == 'All' ||
           p.category.toLowerCase() == _selectedCategory.toLowerCase();
-      final matchPrice = _selectedPrice == 'All' || p.priceLevel == _selectedPrice;
+      final matchPrice =
+          _selectedPrice == 'All' || p.priceLevel == _selectedPrice;
       final matchSearch = _searchQuery.isEmpty ||
           p.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
           p.city.toLowerCase().contains(_searchQuery.toLowerCase()) ||
@@ -56,195 +65,149 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen> {
     final filtered = _filtered(places);
     final saved = places.where((p) => p.isSaved).toList();
 
+    final side = AppLayout.side(context);
+
     return CustomScrollView(
       physics: const BouncingScrollPhysics(),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
-        // ── Header ───────────────────────────────────────────────
         SliverSafeArea(
-          sliver: SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+          bottom: false,
+          sliver: SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 12, side, 12),
+            sliver: SliverToBoxAdapter(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Explore',
-                        style: TextStyle(
-                          fontSize: 34,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textPrimary,
-                          letterSpacing: -1.2,
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: AppColors.appleGreen.withValues(alpha: 0.18),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: AppColors.appleGreen.withValues(alpha: 0.4),
-                            width: 0.8,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: const BoxDecoration(
-                                color: AppColors.appleGreen,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            const Text(
-                              'Bengaluru',
-                              style: TextStyle(
-                                color: AppColors.appleGreen,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  const ScreenTitle(
+                    title: 'Explore',
+                    trailing: StatusPill(
+                      label: 'Bengaluru',
+                      icon: CupertinoIcons.location_fill,
+                      tone: PillTone.accent,
+                    ),
                   ),
-                  const SizedBox(height: 14),
-
-                  // ── GlassSearchBar ────────────────────────────
-                  GlassSearchBar(
+                  const SizedBox(height: 16),
+                  AppField(
                     controller: _searchController,
-                    placeholder: 'Search places, areas...',
+                    placeholder: 'Places or areas',
+                    search: true,
+                    fill: AppColors.surface,
                     onChanged: (v) => setState(() => _searchQuery = v),
                   ),
-                  const SizedBox(height: 14),
-
-                  // ── Category chips ────────────────────────────
-                  SizedBox(
-                    height: 38,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _categories.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (context, i) {
-                        final cat = _categories[i];
-                        final isSelected = _selectedCategory == cat;
-                        return GlassChip(
-                          label: cat,
-                          selected: isSelected,
-                          icon: Icon(_categoryIcons[cat], size: 13),
-                          onTap: () =>
-                              setState(() => _selectedCategory = cat),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-
-                  // ── Price chips ───────────────────────────────
-                  SizedBox(
-                    height: 34,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: _prices.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (context, i) {
-                        final price = _prices[i];
-                        final isSelected = _selectedPrice == price;
-                        return GlassChip(
-                          label: price,
-                          selected: isSelected,
-                          onTap: () =>
-                              setState(() => _selectedPrice = price),
-                        );
-                      },
-                    ),
+                  const SizedBox(height: 12),
+                  SegmentedSwitch(
+                    labels: const ['Any price', '\$', '\$\$', '\$\$\$'],
+                    selected: _prices.indexOf(_selectedPrice),
+                    onChanged: (i) =>
+                        setState(() => _selectedPrice = _prices[i]),
                   ),
                 ],
               ),
             ),
           ),
         ),
-
-        // ── Section header ────────────────────────────────────────
         SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 22, 20, 12),
-            child: Text(
-              filtered.isEmpty
-                  ? 'No places found'
-                  : 'Discover (${filtered.length})',
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-                letterSpacing: -0.5,
-              ),
-            ),
+          child: ChipRow(
+            side: side,
+            children: [
+              for (final cat in _categories)
+                AppChip(
+                  label: cat,
+                  icon: _categoryIcons[cat],
+                  selected: _selectedCategory == cat,
+                  onTap: () => setState(() => _selectedCategory = cat),
+                ),
+            ],
           ),
         ),
-
-        // ── Places grid ───────────────────────────────────────────
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 14,
-              crossAxisSpacing: 14,
-              childAspectRatio: 0.78,
-            ),
-            delegate: SliverChildBuilderDelegate(
-              (context, i) => _PlaceCard(place: filtered[i]),
-              childCount: filtered.length,
-            ),
-          ),
-        ),
-
-        // ── Saved Places ──────────────────────────────────────────
-        if (saved.isNotEmpty) ...[
+        if (filtered.isEmpty)
           const SliverToBoxAdapter(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(20, 28, 20, 12),
-              child: Row(
-                children: [
-                  Icon(CupertinoIcons.heart_fill,
-                      color: AppColors.applePink, size: 18),
-                  SizedBox(width: 8),
-                  Text(
-                    'My Saved Places',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                ],
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: EmptyState(
+                icon: CupertinoIcons.map,
+                title: 'No places found',
+                message: 'Try another category, price or area.',
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 24, side, 0),
+            sliver: SliverGrid(
+              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 250,
+                mainAxisSpacing: 24,
+                crossAxisSpacing: 14,
+                mainAxisExtent:
+                    190 + MediaQuery.textScalerOf(context).scale(48),
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (context, i) => _PlaceCard(place: filtered[i]),
+                childCount: filtered.length,
+              ),
+            ),
+          ),
+        if (saved.isNotEmpty) ...[
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 36, side, 8),
+            sliver: SliverToBoxAdapter(
+              child: SectionTitle(
+                title: 'Saved places',
+                trailing: Text('${saved.length}', style: AppText.label),
               ),
             ),
           ),
           SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, i) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _SavedPlaceTile(place: saved[i]),
-                ),
-                childCount: saved.length,
-              ),
+            padding: EdgeInsets.symmetric(horizontal: side),
+            sliver: SliverList.builder(
+              itemCount: saved.length,
+              itemBuilder: (_, i) => _SavedPlaceTile(place: saved[i]),
             ),
           ),
         ],
+        const SliverToBoxAdapter(
+            child: SizedBox(height: AppLayout.navClearance)),
+      ],
+    );
+  }
+}
 
-        const SliverToBoxAdapter(child: SizedBox(height: 120)),
+Color _placeTone(PlaceModel place) => switch (place.category.toLowerCase()) {
+      'cafe' => AppColors.amber,
+      'food' => AppColors.coral,
+      'shopping' => AppColors.pink,
+      'hotel' => AppColors.sky,
+      _ => AppColors.mint,
+    };
+
+void _openPlace(BuildContext context, PlaceModel place) => Navigator.push(
+      context,
+      CupertinoPageRoute(builder: (_) => PlaceDetailScreen(placeId: place.id)),
+    );
+
+class _RatingLine extends StatelessWidget {
+  final PlaceModel place;
+  const _RatingLine({required this.place});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const Icon(CupertinoIcons.star_fill, size: 12, color: AppColors.ink),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            [
+              place.rating.toStringAsFixed(1),
+              place.priceLevel,
+              if (place.isVisited) 'Visited',
+            ].join('  ·  '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppText.label,
+          ),
+        ),
       ],
     );
   }
@@ -256,254 +219,108 @@ class _PlaceCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return GlassContainer.card(
-      quality: GlassQuality.standard,
-      child: CupertinoButton(
-        padding: EdgeInsets.zero,
-        onPressed: () => Navigator.push(
-          context,
-          CupertinoPageRoute(
-              builder: (_) => PlaceDetailScreen(placeId: place.id)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: ClipRRect(
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(16)),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    place.imageUrl.isNotEmpty
-                        ? Image.network(
-                            place.imageUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => _placeholderBox(),
-                          )
-                        : _placeholderBox(),
-                    // Save badge
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: GestureDetector(
-                        onTap: () => ref
-                            .read(placesProvider.notifier)
-                            .toggleSaved(place.id),
-                        child: GlassButton(
-                          icon: Icon(
-                            place.isSaved
-                                ? CupertinoIcons.heart_fill
-                                : CupertinoIcons.heart,
-                            color: place.isSaved
-                                ? AppColors.applePink
-                                : Colors.white,
-                            size: 15,
-                          ),
-                          width: 32,
-                          height: 32,
-                          iconSize: 15,
-                          onTap: () => ref
-                              .read(placesProvider.notifier)
-                              .toggleSaved(place.id),
-                        ),
-                      ),
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Pressable(
+            onTap: () => _openPlace(context, place),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(AppRadius.card),
+                    child: NetImage(
+                      url: place.imageUrl,
+                      icon: place.categoryVectorIcon,
+                      tone: _placeTone(place),
+                      iconSize: 34,
                     ),
-                    // Visited badge
-                    if (place.isVisited)
-                      Positioned(
-                        top: 8,
-                        left: 8,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: AppColors.appleGreen.withValues(alpha: 0.85),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(CupertinoIcons.checkmark_circle_fill,
-                                  size: 10, color: Colors.white),
-                              SizedBox(width: 3),
-                              Text(
-                                'Visited',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  place.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.bodyStrong,
+                ),
+                const SizedBox(height: 3),
+                _RatingLine(place: place),
+              ],
+            ),
+          ),
+        ),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: RoundIconButton(
+            icon: place.isSaved
+                ? CupertinoIcons.heart_fill
+                : CupertinoIcons.heart,
+            label:
+                place.isSaved ? 'Unsave ${place.name}' : 'Save ${place.name}',
+            foreground: place.isSaved ? AppColors.danger : AppColors.ink,
+            onTap: () =>
+                ref.read(placesProvider.notifier).toggleSaved(place.id),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SavedPlaceTile extends StatelessWidget {
+  final PlaceModel place;
+  const _SavedPlaceTile({required this.place});
+
+  @override
+  Widget build(BuildContext context) {
+    return Pressable(
+      onTap: () => _openPlace(context, place),
+      radius: AppRadius.control,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadius.thumb),
+              child: SizedBox.square(
+                dimension: 60,
+                child: NetImage(
+                  url: place.imageUrl,
+                  icon: place.categoryVectorIcon,
+                  tone: _placeTone(place),
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+            const SizedBox(width: 14),
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     place.name,
-                    maxLines: 2,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppColors.textPrimary,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                      letterSpacing: -0.2,
-                    ),
+                    style: AppText.bodyStrong,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    place.address,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.label,
                   ),
                   const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      const Icon(CupertinoIcons.star_fill,
-                          size: 11, color: AppColors.appleOrange),
-                      const SizedBox(width: 3),
-                      Text(
-                        place.rating.toStringAsFixed(1),
-                        style: const TextStyle(
-                            color: AppColors.textSecondary, fontSize: 11),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        place.priceLevel,
-                        style: const TextStyle(
-                          color: AppColors.appleGreen,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
+                  _RatingLine(place: place),
                 ],
               ),
             ),
+            const SizedBox(width: 8),
+            const Icon(CupertinoIcons.chevron_right,
+                color: AppColors.inkFaint, size: 16),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _placeholderBox() {
-    return Container(
-      color: const Color(0xFF1C2230),
-      child: Center(
-        child: Icon(place.categoryVectorIcon,
-            size: 34, color: AppColors.appleLime),
-      ),
-    );
-  }
-}
-
-class _SavedPlaceTile extends ConsumerWidget {
-  final PlaceModel place;
-  const _SavedPlaceTile({required this.place});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return GlassContainer.card(
-      quality: GlassQuality.standard,
-      child: CupertinoButton(
-        padding: EdgeInsets.zero,
-        onPressed: () => Navigator.push(
-          context,
-          CupertinoPageRoute(
-              builder: (_) => PlaceDetailScreen(placeId: place.id)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: 56,
-                  height: 56,
-                  child: place.imageUrl.isNotEmpty
-                      ? Image.network(place.imageUrl, fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            color: const Color(0xFF1C2230),
-                            child: Center(
-                              child: Icon(place.categoryVectorIcon,
-                                  size: 24, color: AppColors.appleLime),
-                            ),
-                          ))
-                      : Container(
-                          color: const Color(0xFF1C2230),
-                          child: Center(
-                            child: Icon(place.categoryVectorIcon,
-                                size: 24, color: AppColors.appleLime),
-                          ),
-                        ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      place.name,
-                      style: const TextStyle(
-                        color: AppColors.textPrimary,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      place.address,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          color: AppColors.textSecondary, fontSize: 12),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        const Icon(CupertinoIcons.star_fill,
-                            size: 11, color: AppColors.appleOrange),
-                        const SizedBox(width: 3),
-                        Text(
-                          place.rating.toStringAsFixed(1),
-                          style: const TextStyle(
-                              color: AppColors.textSecondary, fontSize: 11),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          place.priceLevel,
-                          style: const TextStyle(
-                              color: AppColors.appleGreen,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600),
-                        ),
-                        if (place.isVisited) ...[
-                          const SizedBox(width: 8),
-                          const Icon(CupertinoIcons.checkmark_circle_fill,
-                              size: 11, color: AppColors.appleGreen),
-                          const SizedBox(width: 3),
-                          const Text('Visited',
-                              style: TextStyle(
-                                  color: AppColors.appleGreen,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600)),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const Icon(CupertinoIcons.chevron_right,
-                  color: AppColors.textTertiary, size: 16),
-            ],
-          ),
         ),
       ),
     );

@@ -31,6 +31,9 @@ dependencies:
   cupertino_icons: ^1.0.6
   local_auth: ^3.0.2
   liquid_glass_widgets: ^1.16.1
+  webview_flutter: ^4.14.1
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
 
 dev_dependencies:
   flutter_test:

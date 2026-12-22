@@ -37,7 +37,8 @@ class PlaceModel extends HiveObject {
   late String imageUrl;
 
   @HiveField(10)
-  late List<String> linkedResourceIds; // Reels and links associated with this place
+  late List<String>
+      linkedResourceIds; // Reels and links associated with this place
 
   @HiveField(11)
   late bool isSaved;
@@ -70,13 +71,13 @@ class PlaceModel extends HiveObject {
       case 'cafe':
         return Icons.local_cafe;
       case 'food':
-        return CupertinoIcons.heart_circle_fill;
+        return Icons.restaurant;
       case 'shopping':
         return CupertinoIcons.bag_fill;
       case 'hotel':
         return CupertinoIcons.bed_double_fill;
       case 'experience':
-        return CupertinoIcons.sparkles;
+        return CupertinoIcons.ticket_fill;
       default:
         return CupertinoIcons.placemark_fill;
     }
@@ -163,4 +164,3 @@ List<PlaceModel> get defaultCuratedPlaces => [
         isSaved: false,
       ),
     ];
-

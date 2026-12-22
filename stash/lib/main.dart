@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'core/models/collection.dart';
 import 'core/models/resource.dart';
 import 'core/models/place.dart';
@@ -11,13 +10,12 @@ import 'app.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await LiquidGlassWidgets.initialize();
 
-  // iOS-style translucent status bar
+  // Edge-to-edge with dark icons on the light theme
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
+      statusBarIconBrightness: Brightness.dark,
       systemNavigationBarColor: Colors.transparent,
       systemNavigationBarContrastEnforced: false,
     ),
@@ -33,16 +31,10 @@ void main() async {
   await Hive.openBox<CollectionModel>('collections');
   await Hive.openBox<ResourceModel>('resources');
   await Hive.openBox<PlaceModel>('places');
+  await Hive.openBox<dynamic>('app'); // sync notes and preferences
 
   // Supabase cloud initialization (offline-safe)
   await SupabaseService.instance.initialize();
 
-  runApp(
-    LiquidGlassWidgets.wrap(
-      brightnessResolver: Theme.maybeBrightnessOf,
-      adaptiveQuality: true,
-      theme: const GlassThemeData.ios27(),
-      child: const ProviderScope(child: StashApp()),
-    ),
-  );
+  runApp(const ProviderScope(child: StashApp()));
 }

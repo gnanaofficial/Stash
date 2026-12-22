@@ -1,13 +1,21 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:hive/hive.dart';
+import 'package:uuid/uuid.dart';
+import '../../core/models/collection.dart';
 import '../../core/models/resource.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/services/ai_assistant_service.dart';
+import '../../core/services/link_intake.dart';
+import '../../core/services/link_parser.dart';
+import '../../core/services/supabase_service.dart';
+import '../../core/services/sync_service.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/theme/glass_components.dart';
-import '../../core/theme/liquid_glass.dart';
+import '../../core/theme/components.dart';
+import '../../core/theme/resource_components.dart';
+import '../../core/theme/stash_art.dart';
+import '../add/item_actions.dart';
 
 class ChatMessage {
   final String text;
@@ -25,6 +33,9 @@ class ChatMessage {
   }) : timestamp = timestamp ?? DateTime.now();
 }
 
+/// Kept while the app is open, so leaving the chat does not clear it.
+final chatHistoryProvider = Provider((_) => <ChatMessage>[]);
+
 class AiAssistantScreen extends ConsumerStatefulWidget {
   const AiAssistantScreen({super.key});
 
@@ -35,20 +46,28 @@ class AiAssistantScreen extends ConsumerStatefulWidget {
 class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   final _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-  final List<ChatMessage> _messages = [];
+  List<ChatMessage> get _messages => ref.read(chatHistoryProvider);
   bool _isThinking = false;
-  late AiToolRegistry _toolRegistry;
+  bool _checkingLinks = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _messages.add(
-      ChatMessage(
-        text: 'Hello! I am your STASH AI Assistant. I can search across all your saved Instagram reels, YouTube videos, GitHub links, and uploaded PDFs. Try asking:\n\n• "Show me my GitHub repositories"\n• "Find food reels near me"\n• "Organize my untagged items"',
-        isUser: false,
-      ),
-    );
-  }
+  AiToolRegistry get _tools => AiToolRegistry(
+        getResources: () => ref.read(resourcesProvider),
+        getCollections: () => ref.read(collectionsProvider),
+        linkResourceToCollection: (rid, cid) =>
+            ref.read(resourcesProvider.notifier).moveToCollection(rid, cid),
+        deleteResource: (rid) =>
+            ref.read(resourcesProvider.notifier).deleteResource(rid),
+        createCollection: (name) => ref
+            .read(collectionsProvider.notifier)
+            .addCollection(CollectionModel(
+              id: const Uuid().v4(),
+              name: name,
+              emoji: 'icon_0',
+              colorIndex: ref.read(collectionsProvider).length,
+              createdAt: DateTime.now(),
+              updatedAt: DateTime.now(),
+            )),
+      );
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -64,391 +83,473 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
 
   Future<void> _sendMessage([String? predefinedText]) async {
     final query = predefinedText ?? _textController.text.trim();
-    if (query.isEmpty) return;
+    if (query.isEmpty || _isThinking) return;
+    if (predefinedText == null) _textController.clear();
 
-    if (predefinedText == null) {
-      _textController.clear();
-    }
-
+    final links = extractUrls(query);
+    // "find github.com links" is a question; "https://..." is a link to save.
+    final saving = links.isNotEmpty &&
+        (query.contains('://') || !AiToolRegistry.isQuestion(query));
     setState(() {
       _messages.add(ChatMessage(text: query, isUser: true));
       _isThinking = true;
+      _checkingLinks = saving;
     });
     _scrollToBottom();
 
-    // Initialize Tool Registry with live Riverpod state
-    _toolRegistry = AiToolRegistry(
-      getResources: () => ref.read(resourcesProvider),
-      getCollections: () => ref.read(collectionsProvider),
-      linkResourceToCollection: (rid, cid) =>
-          ref.read(resourcesProvider.notifier).linkToCollection(rid, cid),
-      deleteResource: (rid) =>
-          ref.read(resourcesProvider.notifier).deleteResource(rid),
+    ChatMessage reply;
+    try {
+      reply = saving ? await _saveLinks(query) : await _answer(query);
+    } catch (_) {
+      reply = ChatMessage(
+          text: 'Something went wrong there. Please try again.', isUser: false);
+    }
+    if (!mounted) return;
+    setState(() {
+      _isThinking = false;
+      _messages.add(reply);
+    });
+    _scrollToBottom();
+  }
+
+  Box<dynamic> get _app => Hive.box<dynamic>('app');
+
+  /// Clear requests are answered on the phone: instant, free and offline.
+  /// Everything else goes to the AI, once the user has agreed to that.
+  Future<ChatMessage> _answer(String query) async {
+    final local = await _tools.processQuery(query);
+    final offlineReply = ChatMessage(
+      text: local.message,
+      isUser: false,
+      attachedResources: local.matchingResources,
+      proposal: local.proposal,
     );
+    if (local.understood || !SupabaseService.instance.isAuthenticated) {
+      return offlineReply;
+    }
+    if (_app.get('aiAllowed') != true) {
+      return ChatMessage(
+        text: local.message,
+        isUser: false,
+        attachedResources: local.matchingResources,
+        proposal: AiActionProposal(
+          id: 'allow_ai',
+          description: 'Ask the AI instead?',
+          details: 'Your question and the titles, tags and notes of related '
+              'items are sent to Groq, an AI company, to write the answer. '
+              'You can turn this off in Settings.',
+          actionType: 'allow_ai',
+          targetResourceIds: const [],
+          parameters: {'query': query},
+        ),
+      );
+    }
+    try {
+      return await _askAi();
+    } on AssistantUnavailable catch (e) {
+      final why = switch (e.code) {
+        'ai_busy' => 'The AI is busy right now. Try again in a minute.',
+        'daily_limit' => 'You reached the AI limit for today.',
+        'no_connection' => 'I could not reach the AI.',
+        'ai_not_set_up' ||
+        'ai_key_rejected' =>
+          'The AI is not set up correctly yet.',
+        _ => 'The AI could not answer that.',
+      };
+      return ChatMessage(
+        text: '$why\n\n${local.message}',
+        isUser: false,
+        attachedResources: local.matchingResources,
+        proposal: local.proposal,
+      );
+    }
+  }
 
-    await Future.delayed(const Duration(milliseconds: 400));
-    final response = await _toolRegistry.processQuery(query);
+  Future<ChatMessage> _askAi() async {
+    // The AI reads the cloud copy, so send the newest changes first.
+    await ref.read(syncProvider.notifier).sync();
+    // End on the question itself: after "Allow" an offline reply follows it.
+    final asked =
+        _messages.sublist(0, _messages.lastIndexWhere((m) => m.isUser) + 1);
+    final recent = asked.length > 6 ? asked.sublist(asked.length - 6) : asked;
+    final answer = await SupabaseService.instance.askAssistant([
+      for (final m in recent)
+        {'role': m.isUser ? 'user' : 'assistant', 'content': m.text},
+    ]);
 
-    if (mounted) {
-      setState(() {
-        _isThinking = false;
-        _messages.add(
-          ChatMessage(
-            text: response.message,
-            isUser: false,
-            attachedResources: response.matchingResources,
-            proposal: response.proposal,
+    final byId = {for (final r in ref.read(resourcesProvider)) r.id: r};
+    List<String> known(Object? ids) => ids is List
+        ? ids.whereType<String>().where(byId.containsKey).toList()
+        : const [];
+    final shown = known(answer['itemIds']);
+    final action = answer['action'];
+    AiActionProposal? proposal;
+    if (action is Map) {
+      final ids = known(action['itemIds']);
+      final collection = ref
+          .read(collectionsProvider)
+          .where((c) => c.id == action['collectionId'])
+          .firstOrNull;
+      final count = ids.length == 1 ? '1 item' : '${ids.length} items';
+      final (description, type, parameters) = switch (action['type']) {
+        'move' when ids.isNotEmpty && collection != null => (
+            'Move $count to ${collection.name}',
+            'reassign_collection',
+            {'targetCollectionId': collection.id},
           ),
+        'delete' when ids.isNotEmpty => (
+            'Delete $count',
+            'delete',
+            <String, Object>{},
+          ),
+        'create_collection' when '${action['name']}'.isNotEmpty => (
+            'Create the collection ${action['name']}',
+            'create_collection',
+            {'name': '${action['name']}'},
+          ),
+        _ => ('', '', <String, Object>{}),
+      };
+      if (type.isNotEmpty) {
+        // Show exactly what would change, whatever the AI chose to list.
+        shown.insertAll(0, ids.where((id) => !shown.contains(id)));
+        proposal = AiActionProposal(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          description: description,
+          actionType: type,
+          targetResourceIds: ids,
+          parameters: parameters,
         );
+      }
+    }
+    return ChatMessage(
+      text: '${answer['message']}',
+      isUser: false,
+      attachedResources: [for (final id in shown) byId[id]!],
+      proposal: proposal,
+    );
+  }
+
+  Future<void> _apply(AiActionProposal proposal) async {
+    if (proposal.actionType == 'allow_ai') {
+      await _app.put('aiAllowed', true);
+      setState(() {
+        proposal.isExecuted = true;
+        _isThinking = true;
+        _checkingLinks = false;
       });
       _scrollToBottom();
+      final reply = await _answer(proposal.parameters['query'] as String);
+      if (!mounted) return;
+      setState(() {
+        _isThinking = false;
+        _messages.add(reply);
+      });
+    } else {
+      await _tools.executeProposal(proposal);
+      if (!mounted) return;
+      setState(() => _messages.add(
+          ChatMessage(text: 'Done. ${proposal.description}.', isUser: false)));
     }
+    _scrollToBottom();
+  }
+
+  Future<ChatMessage> _saveLinks(String text) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final results = await ref.read(linkIntakeProvider).addFromText(text);
+    final String summary;
+    if (results.length == 1) {
+      summary = describeIntake(
+          results.single, collectionNameOf(container, results.single.resource));
+    } else {
+      final added = results.where((r) => r.isNew).length;
+      summary = [
+        'Saved $added of ${results.length} links.',
+        for (final r in results)
+          if (r.outcome != IntakeOutcome.saved)
+            '${Uri.parse(r.url).host}: ${describeIntake(r, collectionNameOf(container, r.resource))}',
+      ].join('\n');
+    }
+    return ChatMessage(
+      text: summary,
+      isUser: false,
+      attachedResources: results.map((r) => r.resource).nonNulls.toList(),
+    );
+  }
+
+  static const _suggestions = [
+    ('Latest saves', CupertinoIcons.clock),
+    ('Show GitHub links', CupertinoIcons.chevron_left_slash_chevron_right),
+    ('Saved this week', CupertinoIcons.calendar),
+    ('Sort my inbox', CupertinoIcons.tray),
+    ('Help', CupertinoIcons.question_circle),
+  ];
+
+  @override
+  void dispose() {
+    _textController.dispose();
+    _scrollController.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final side = AppLayout.side(context, max: AppLayout.maxReading);
+    final started = _messages.isNotEmpty;
+    // Older messages show live items, so rebuild when either changes.
+    ref
+      ..watch(resourcesProvider)
+      ..watch(collectionsProvider);
+
     return Scaffold(
-      backgroundColor: AppColors.bg,
-      appBar: CupertinoNavigationBar(
-        backgroundColor: const Color(0x66000000),
-        border: null,
-        leading: CupertinoButton(
-          padding: EdgeInsets.zero,
-          child: const Icon(CupertinoIcons.back, color: Colors.white),
-          onPressed: () => Navigator.pop(context),
-        ),
-        middle: Row(
-          mainAxisSize: MainAxisSize.min,
+      body: SafeArea(
+        child: Column(
           children: [
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [AppColors.appleBlue, AppColors.applePurple]),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: const Icon(CupertinoIcons.sparkles, size: 12, color: Colors.white),
+            Padding(
+              padding: EdgeInsets.fromLTRB(side, 12, side, 12),
+              child: const PageBar(title: 'Assistant'),
             ),
-            const SizedBox(width: 8),
-            const Text(
-              'AI Vault Assistant',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: 17,
-                letterSpacing: -0.3,
+            Expanded(
+              child: started
+                  ? ListView.separated(
+                      controller: _scrollController,
+                      padding: EdgeInsets.fromLTRB(side, 8, side, 16),
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: _messages.length + (_isThinking ? 1 : 0),
+                      separatorBuilder: (_, __) => const SizedBox(height: 20),
+                      itemBuilder: (_, i) => i == _messages.length
+                          ? _Thinking(
+                              label: _checkingLinks
+                                  ? 'Checking the link'
+                                  : 'Searching your vault')
+                          : _buildMessage(_messages[i]),
+                    )
+                  : _buildIntro(side),
+            ),
+            if (started)
+              ChipRow(
+                side: side,
+                children: [
+                  for (final (text, icon) in _suggestions)
+                    AppChip(
+                      label: text,
+                      icon: icon,
+                      onTap: () => _sendMessage(text),
+                    ),
+                ],
+              ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(side, 12, side, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: AppField(
+                      controller: _textController,
+                      placeholder: 'Paste a link or ask',
+                      fill: AppColors.surface,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _sendMessage(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  RoundIconButton(
+                    icon: CupertinoIcons.arrow_up,
+                    label: 'Send',
+                    size: 52,
+                    background: AppColors.ink,
+                    foreground: Colors.white,
+                    onTap: _sendMessage,
+                  ),
+                ],
               ),
             ),
           ],
         ),
       ),
-      body: Stack(
-        children: [
-          // Ambient Glow Orbs
-          Positioned(
-            top: -40,
-            left: -40,
-            child: Container(
-              width: 240,
-              height: 240,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [AppColors.applePurple.withValues(alpha: 0.22), Colors.transparent],
+    );
+  }
+
+  Widget _buildIntro(double side) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: side),
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: AppColors.lime,
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: box.maxHeight),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (box.maxHeight > 600) ...[
+                      const Center(child: StashArt()),
+                      const SizedBox(height: 40),
+                    ],
+                    Text('Send a link,\nor just ask.', style: AppText.display),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Paste links and I check, file and save them. Or ask about anything you saved.',
+                      style: AppText.body.copyWith(
+                        color: AppColors.ink.withValues(alpha: 0.75),
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final (text, icon) in _suggestions)
+                          AppChip(
+                            label: text,
+                            icon: icon,
+                            background: const Color(0x8CFFFFFF),
+                            onTap: () => _sendMessage(text),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
-
-          Column(
-            children: [
-              // Chat List
-              Expanded(
-                child: ListView.separated(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                  physics: const BouncingScrollPhysics(),
-                  itemCount: _messages.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 14),
-                  itemBuilder: (context, i) {
-                    final msg = _messages[i];
-                    return _buildMessageBubble(msg);
-                  },
-                ),
-              ),
-
-              if (_isThinking)
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                  child: Row(
-                    children: [
-                      CupertinoActivityIndicator(radius: 8, color: AppColors.appleBlue),
-                      SizedBox(width: 10),
-                      Text(
-                        'Searching authorized resources...',
-                        style: TextStyle(
-                          color: AppColors.textTertiary,
-                          fontSize: 12,
-                          fontStyle: FontStyle.italic,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-              // Suggestion Pills
-              SizedBox(
-                height: 34,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: [
-                    _suggestionPill('Find GitHub links'),
-                    const SizedBox(width: 8),
-                    _suggestionPill('Find food reels'),
-                    const SizedBox(width: 8),
-                    _suggestionPill('Organize untagged'),
-                    const SizedBox(width: 8),
-                    _suggestionPill('Show PDFs'),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-
-              // Chat Input Bar
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: CupertinoTextField(
-                          controller: _textController,
-                          placeholder: 'Ask about your saved links & reels...',
-                          placeholderStyle: const TextStyle(color: AppColors.textTertiary),
-                          style: const TextStyle(color: Colors.white, fontSize: 14),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: const Color(0x331C1C28),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: const Color(0x28FFFFFF)),
-                          ),
-                          onSubmitted: (_) => _sendMessage(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      LiquidGlass(
-                        borderRadius: 18,
-                        blur: 16,
-                        padding: const EdgeInsets.all(11),
-                        tintColor: AppColors.appleBlue.withValues(alpha: 0.4),
-                        onTap: () => _sendMessage(),
-                        child: const Icon(CupertinoIcons.arrow_up_circle_fill,
-                            color: Colors.white, size: 22),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _suggestionPill(String text) {
-    return GestureDetector(
-      onTap: () => _sendMessage(text),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: const Color(0x28FFFFFF),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0x28FFFFFF)),
-        ),
-        child: Text(
-          text,
-          style: const TextStyle(color: AppColors.textSecondary, fontSize: 11, fontWeight: FontWeight.w600),
         ),
       ),
     );
   }
 
-  Widget _buildMessageBubble(ChatMessage msg) {
+  Widget _buildMessage(ChatMessage msg) {
     if (msg.isUser) {
       return Align(
         alignment: Alignment.centerRight,
-        child: Container(
-          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-          decoration: BoxDecoration(
-            color: AppColors.appleBlue.withValues(alpha: 0.85),
-            borderRadius: BorderRadius.circular(18).copyWith(bottomRight: const Radius.circular(4)),
-          ),
-          child: Text(
-            msg.text,
-            style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.35),
+        child: FractionallySizedBox(
+          widthFactor: 0.82,
+          alignment: Alignment.centerRight,
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.ink,
+                borderRadius: BorderRadius.circular(AppRadius.card)
+                    .copyWith(bottomRight: const Radius.circular(6)),
+              ),
+              child: Text(
+                msg.text,
+                style: AppText.body.copyWith(color: Colors.white),
+              ),
+            ),
           ),
         ),
       );
     }
 
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.88),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            GlassCard(
-              borderRadius: 20,
-              padding: const EdgeInsets.all(14),
-              child: Text(
-                msg.text,
-                style: const TextStyle(color: AppColors.textPrimary, fontSize: 14, height: 1.4),
-              ),
-            ),
-
-            // Render matching resources as interactive Apple cards
-            if (msg.attachedResources.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              ...msg.attachedResources.map((res) => _buildResourceMiniCard(res)),
-            ],
-
-            // Render Action Proposal with Explicit Confirmation (§11 of Master Prompt)
-            if (msg.proposal != null && !msg.proposal!.isExecuted) ...[
-              const SizedBox(height: 10),
-              _buildProposalCard(msg.proposal!),
-            ],
-          ],
-        ),
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(msg.text, style: AppText.body),
+        if (msg.attachedResources.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          for (final res in msg.attachedResources) _buildResult(res),
+        ],
+        // Changes only run after the user confirms them here.
+        if (msg.proposal != null && !msg.proposal!.isExecuted) ...[
+          const SizedBox(height: 12),
+          _buildProposal(msg.proposal!),
+        ],
+      ],
     );
   }
 
-  Widget _buildResourceMiniCard(ResourceModel res) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: GlassCard(
-        borderRadius: 16,
-        padding: const EdgeInsets.all(10),
-        onTap: () async {
-          final uri = Uri.tryParse(res.url);
-          if (uri != null && await canLaunchUrl(uri)) {
-            await launchUrl(uri);
-          }
-        },
-        child: Row(
-          children: [
-            ThumbnailPreview(
-              imageUrl: res.thumbnailUrl,
-              sourceVectorIcon: res.sourceVectorIcon,
-              width: 48,
-              height: 48,
-              borderRadius: 10,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      PlatformBadge(source: res.source),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          res.title.isNotEmpty ? res.title : res.url,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    res.url,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: AppColors.textTertiary, fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(CupertinoIcons.arrow_up_right, size: 14, color: AppColors.appleBlue),
-          ],
-        ),
-      ),
+  Widget _buildResult(ResourceModel saved) {
+    // Read again so edits and moves show up in older messages.
+    final res =
+        ref.read(resourcesProvider).where((r) => r.id == saved.id).firstOrNull;
+    if (res == null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text('${saved.title} (deleted)', style: AppText.label),
+      );
+    }
+    final collection = ref
+        .read(collectionsProvider)
+        .where((c) => c.id == res.collectionId)
+        .firstOrNull;
+    return ResourceTile(
+      resource: res,
+      subtitle: [
+        sourceLabel(res.source),
+        if (collection != null) collection.name,
+      ].join('  ·  '),
+      trailing: ItemMenuButton(item: res),
     );
   }
 
-  Widget _buildProposalCard(AiActionProposal proposal) {
+  Widget _buildProposal(AiActionProposal proposal) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: AppColors.appleOrange.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.appleOrange.withValues(alpha: 0.4)),
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
-            children: [
-              Icon(CupertinoIcons.bolt_fill,
-                  color: AppColors.appleOrange, size: 16),
-              SizedBox(width: 6),
-              Text(
-                'PROPOSED ACTION',
-                style: TextStyle(
-                  color: AppColors.appleOrange,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.5,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            proposal.description,
-            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 12),
+          if (proposal.actionType != 'allow_ai') ...[
+            Text('Suggested change', style: AppText.label),
+            const SizedBox(height: 4),
+          ],
+          Text(proposal.description, style: AppText.heading),
+          if (proposal.details.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(proposal.details, style: AppText.label),
+          ],
+          const SizedBox(height: 18),
           Row(
             children: [
               Expanded(
-                child: CupertinoButton(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  color: AppColors.appleGreen,
-                  borderRadius: BorderRadius.circular(10),
-                  onPressed: () async {
-                    await _toolRegistry.executeProposal(proposal);
-                    setState(() {});
-                  },
-                  child: const Text('Confirm & Apply', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                child: AppButton(
+                  label: proposal.actionType == 'allow_ai' ? 'Allow' : 'Apply',
+                  height: 48,
+                  style: AppButtonStyle.lime,
+                  onTap: () => _apply(proposal),
                 ),
               ),
               const SizedBox(width: 8),
-              CupertinoButton(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-                color: const Color(0x33FFFFFF),
-                borderRadius: BorderRadius.circular(10),
-                onPressed: () {
-                  setState(() => proposal.isExecuted = true);
-                },
-                child: const Text('Dismiss', style: TextStyle(fontSize: 12, color: AppColors.textTertiary)),
+              Expanded(
+                child: AppButton(
+                  label:
+                      proposal.actionType == 'allow_ai' ? 'Not now' : 'Dismiss',
+                  height: 48,
+                  style: AppButtonStyle.soft,
+                  onTap: () => setState(() => proposal.isExecuted = true),
+                ),
               ),
             ],
           ),
         ],
       ),
+    );
+  }
+}
+
+class _Thinking extends StatelessWidget {
+  final String label;
+  const _Thinking({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        const CupertinoActivityIndicator(radius: 8, color: AppColors.ink),
+        const SizedBox(width: 10),
+        Text(label, style: AppText.label),
+      ],
     );
   }
 }

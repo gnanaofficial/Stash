@@ -2,75 +2,143 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+/// Colour tokens. One signature colour (lime), near-black ink, quiet neutrals.
 class AppColors {
-  // Deep iOS Space Gray / OLED background
-  static const bg = Color(0xFF000000);
-  static const bgSecondary = Color(0xFF0D0D12);
+  // Neutrals
+  static const canvas = Color(0xFFF0F1ED);
+  static const surface = Color(0xFFFFFFFF);
+  static const sunken = Color(0xFFE5E7E0);
+  static const hairline = Color(0xFFE3E5DE);
+  static const ink = Color(0xFF14170F);
+  static const inkMuted = Color(0xFF5B6054);
+  static const inkFaint = Color(0xFF8D9286); // icons only, too light for text
 
-  // Translucent iOS System Materials
-  static const glassSurface = Color(0x2E1C1C26);
-  static const glassBorder = Color(0x38FFFFFF);
-  static const glassHighBorder = Color(0x55FFFFFF);
+  // Signature
+  static const lime = Color(0xFFC6F135);
 
-  // Apple Vibrant Colors
-  static const appleBlue = Color(0xFF0A84FF);
-  static const applePurple = Color(0xFFBF5AF2);
-  static const appleIndigo = Color(0xFF5E5CE6);
-  static const applePink = Color(0xFFFF375F);
-  static const appleTeal = Color(0xFF64D2FF);
-  static const appleGreen = Color(0xFF30D158);
-  static const appleLime = Color(0xFFA3E635);
-  static const appleEmerald = Color(0xFF10B981);
-  static const appleOrange = Color(0xFFFF9F0A);
-  static const appleYellow = Color(0xFFFFD60A);
+  // Status
+  static const positive = Color(0xFF1B7442);
+  static const positiveSoft = Color(0xFFD6F0DF);
+  static const warning = Color(0xFF8A4F00);
+  static const warningSoft = Color(0xFFFFE9C2);
+  static const danger = Color(0xFFBF2F1D);
+  static const dangerSoft = Color(0xFFFFE0DA);
 
-  // Apple Typography Grays
-  static const textPrimary = Color(0xFFFFFFFF);
-  static const textSecondary = Color(0xFFEBEBF5);
-  static const textTertiary = Color(0xFF8E8E93);
-  static const textQuaternary = Color(0xFF48484A);
+  // Collection colours, picked by the user through `colorIndex`.
+  static const lilac = Color(0xFFD3C9FF);
+  static const coral = Color(0xFFFFBFA5);
+  static const sky = Color(0xFFB3DAFF);
+  static const mint = Color(0xFFA6E6C1);
+  static const pink = Color(0xFFFFBFD9);
+  static const amber = Color(0xFFFFD970);
+  static const tones = [lilac, coral, sky, mint, pink, amber];
 
-  // Apple Gradient Palettes
-  static const List<List<Color>> collectionGradients = [
-    [Color(0xFF5E5CE6), Color(0xFFBF5AF2)], // Indigo Purple
-    [Color(0xFFFF375F), Color(0xFFFF9F0A)], // Pink Orange
-    [Color(0xFF64D2FF), Color(0xFF0A84FF)], // Cyan Blue
-    [Color(0xFF30D158), Color(0xFF059669)], // Green
-    [Color(0xFFBF5AF2), Color(0xFFFF375F)], // Purple Pink
-    [Color(0xFFFF9F0A), Color(0xFFFF453A)], // Sunset Red
-  ];
+  static Color tone(int index) => tones[index % tones.length];
+
+  static Color sourceTone(String source) {
+    switch (source.toLowerCase()) {
+      case 'instagram':
+        return pink;
+      case 'youtube':
+        return coral;
+      case 'github':
+        return lilac;
+      case 'x':
+      case 'twitter':
+      case 'reddit':
+        return sky;
+      case 'pdf':
+        return amber;
+      default:
+        return mint;
+    }
+  }
+}
+
+/// Corner radii.
+class AppRadius {
+  static const double thumb = 14;
+  static const double control = 18;
+  static const double card = 24;
+  static const double panel = 36;
+  static const double pill = 999;
+}
+
+/// Layout constants. Vertical rhythm uses multiples of 4.
+class AppLayout {
+  static const double gutter = 20;
+  static const double maxContent = 1040;
+  static const double maxReading = 680;
+
+  /// Room a scroll view must leave under its content for the floating nav.
+  static const double navClearance = 128;
+
+  /// Horizontal padding that keeps content centred on tablets and desktop.
+  static double side(BuildContext context, {double max = maxContent}) {
+    final extra = (MediaQuery.sizeOf(context).width - max) / 2;
+    return extra > gutter ? extra : gutter;
+  }
+}
+
+/// Type scale. Six sizes, two working weights.
+class AppText {
+  static TextStyle _style(
+    double size,
+    FontWeight weight,
+    double tracking,
+    double height, [
+    Color color = AppColors.ink,
+  ]) =>
+      GoogleFonts.instrumentSans(
+        fontSize: size,
+        fontWeight: weight,
+        letterSpacing: tracking,
+        height: height,
+        color: color,
+      );
+
+  static final display = _style(42, FontWeight.w600, -1.9, 1.02);
+  static final title = _style(30, FontWeight.w600, -1.1, 1.1);
+  static final heading = _style(20, FontWeight.w600, -0.5, 1.2);
+  static final body = _style(15, FontWeight.w400, -0.1, 1.45);
+  static final bodyStrong = _style(15, FontWeight.w600, -0.2, 1.3);
+  static final label = _style(13, FontWeight.w500, 0, 1.3, AppColors.inkMuted);
 }
 
 class AppTheme {
-  static ThemeData appleDark() {
-    final textTheme = GoogleFonts.interTextTheme(ThemeData.dark().textTheme);
-
+  static ThemeData light() {
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: AppColors.bg,
-      colorScheme: const ColorScheme.dark(
-        primary: AppColors.appleBlue,
-        secondary: AppColors.applePurple,
-        surface: AppColors.bgSecondary,
+      brightness: Brightness.light,
+      scaffoldBackgroundColor: AppColors.canvas,
+      splashFactory: NoSplash.splashFactory,
+      highlightColor: Colors.transparent,
+      colorScheme: const ColorScheme.light(
+        primary: AppColors.ink,
+        onPrimary: Colors.white,
+        secondary: AppColors.lime,
+        onSecondary: AppColors.ink,
+        surface: AppColors.surface,
+        onSurface: AppColors.ink,
+        error: AppColors.danger,
       ),
-      textTheme: textTheme.copyWith(
-        displayLarge: textTheme.displayLarge?.copyWith(
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.6,
-          color: AppColors.textPrimary,
-        ),
-        titleLarge: textTheme.titleLarge?.copyWith(
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.4,
-          color: AppColors.textPrimary,
+      textTheme: GoogleFonts.instrumentSansTextTheme().apply(
+        bodyColor: AppColors.ink,
+        displayColor: AppColors.ink,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppColors.ink,
+        contentTextStyle: AppText.bodyStrong.copyWith(color: Colors.white),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.control),
         ),
       ),
       cupertinoOverrideTheme: const CupertinoThemeData(
-        brightness: Brightness.dark,
-        primaryColor: AppColors.appleBlue,
-        barBackgroundColor: Color(0x6618181F),
-        scaffoldBackgroundColor: AppColors.bg,
+        brightness: Brightness.light,
+        primaryColor: AppColors.ink,
+        scaffoldBackgroundColor: AppColors.canvas,
       ),
     );
   }

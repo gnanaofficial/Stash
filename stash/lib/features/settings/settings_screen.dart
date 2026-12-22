@@ -1,10 +1,13 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:hive/hive.dart';
 import '../../core/services/cloudflare_r2_service.dart';
 import '../../core/services/supabase_service.dart';
+import '../../core/services/sync_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/components.dart';
+import '../add/item_actions.dart';
 import '../auth/auth_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -15,406 +18,295 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  static const _chevron =
+      Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.inkFaint);
+
+  int _unsaved = 0;
+  Box<dynamic> get _app => Hive.box<dynamic>('app');
+
   @override
   Widget build(BuildContext context) {
+    final sync = ref.watch(syncProvider);
     final supabase = SupabaseService.instance;
     final r2 = CloudflareR2Service.instance;
     final user = supabase.currentUser;
+    final side = AppLayout.side(context, max: AppLayout.maxReading);
 
-    return GlassScaffold(
-      background: Container(color: AppColors.bg),
-      statusBarStyle: GlassStatusBarStyle.light,
-      appBar: const GlassAppBar(
-        title: Text(
-          'Settings',
-          style: TextStyle(
-            color: AppColors.textPrimary,
-            fontWeight: FontWeight.w700,
-            fontSize: 17,
-          ),
-        ),
-      ),
-      body: ListView(
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 60),
-        children: [
-          // ── Account ────────────────────────────────────────────
-          const _SectionHeader(title: 'ACCOUNT'),
-          GlassGroupedSection(
-            surfaceStyle: GlassSurfaceStyle.solid,
-            children: [
-              GlassListTile(
-                leading: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [AppColors.appleBlue, AppColors.applePurple],
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          physics: const BouncingScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(side, 12, side, 48),
+          children: [
+            const PageBar(title: 'Settings'),
+            const SizedBox(height: 24),
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: AppColors.lime,
+                borderRadius: BorderRadius.circular(AppRadius.card),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
+                      color: AppColors.ink,
+                      shape: BoxShape.circle,
                     ),
-                  ),
-                  child: Center(
                     child: Text(
                       user?.email?.substring(0, 1).toUpperCase() ?? 'G',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
+                      style: AppText.heading.copyWith(color: AppColors.lime),
                     ),
                   ),
-                ),
-                title: Text(
-                  user?.email ?? 'Guest / Offline Mode',
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  user != null
-                      ? 'Synced with Supabase Cloud'
-                      : 'Local Offline Storage Active',
-                  style: TextStyle(
-                    color: user != null
-                        ? AppColors.appleGreen
-                        : AppColors.textTertiary,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          // ── Cloud Infrastructure ────────────────────────────────
-          const _SectionHeader(title: 'CLOUD INFRASTRUCTURE'),
-          GlassGroupedSection(
-            surfaceStyle: GlassSurfaceStyle.solid,
-            children: [
-              GlassListTile(
-                leading: Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: AppColors.appleOrange.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(CupertinoIcons.cloud_upload_fill,
-                      color: AppColors.appleOrange, size: 18),
-                ),
-                title: const Text('Cloudflare R2 Bucket',
-                    style: TextStyle(
-                        color: AppColors.textPrimary,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14)),
-                subtitle: Text(
-                  r2.isConfigured
-                      ? 'Connected (Production)'
-                      : 'Local Simulation Mode',
-                  style: TextStyle(
-                    color: r2.isConfigured
-                        ? AppColors.appleGreen
-                        : AppColors.appleOrange,
-                    fontSize: 12,
-                  ),
-                ),
-                trailing: const Icon(CupertinoIcons.slider_horizontal_3,
-                    color: AppColors.textTertiary, size: 17),
-                onTap: _showR2ConfigDialog,
-              ),
-              const GlassDivider(),
-              GlassListTile(
-                leading: Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: AppColors.appleGreen.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(CupertinoIcons.bolt_horizontal_fill,
-                      color: AppColors.appleGreen, size: 18),
-                ),
-                title: const Text('Supabase PostgreSQL',
-                    style: TextStyle(
-                        color: AppColors.textPrimary,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14)),
-                subtitle: Text(
-                  supabase.isInitialized
-                      ? 'Connected with RLS'
-                      : 'Offline Cache Mode',
-                  style: TextStyle(
-                    color: supabase.isInitialized
-                        ? AppColors.appleGreen
-                        : AppColors.appleOrange,
-                    fontSize: 12,
-                  ),
-                ),
-                trailing: const Icon(CupertinoIcons.slider_horizontal_3,
-                    color: AppColors.textTertiary, size: 17),
-                onTap: _showSupabaseConfigDialog,
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          // ── Security Audit ──────────────────────────────────────
-          const _SectionHeader(title: 'SECURITY AUDIT & POLICIES'),
-          GlassGroupedSection(
-            surfaceStyle: GlassSurfaceStyle.solid,
-            children: [
-              _securityTile(
-                'Row Level Security (RLS)',
-                'Enabled on all tables — users cannot read each other\'s data.',
-              ),
-              const GlassDivider(),
-              _securityTile(
-                'Zero Secrets in APK',
-                'No service-role key or private secret embedded in client builds.',
-              ),
-              const GlassDivider(),
-              _securityTile(
-                'Cloudflare R2 Document Storage',
-                'PDFs stored in Cloudflare R2 with zero egress fees.',
-              ),
-              const GlassDivider(),
-              _securityTile(
-                'AI Tool Sandboxing',
-                'AI uses typed registry commands only — no arbitrary SQL.',
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          // ── Actions ─────────────────────────────────────────────
-          const _SectionHeader(title: 'ACTIONS'),
-          GlassGroupedSection(
-            surfaceStyle: GlassSurfaceStyle.solid,
-            children: [
-              GlassListTile(
-                leading: const Icon(CupertinoIcons.arrow_2_circlepath,
-                    color: AppColors.appleBlue, size: 20),
-                title: const Text('Sync All Records',
-                    style: TextStyle(color: AppColors.textPrimary, fontSize: 15)),
-                trailing: const Icon(CupertinoIcons.chevron_right,
-                    color: AppColors.textTertiary, size: 15),
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Local vault synced successfully!'),
-                      backgroundColor: Color(0xDD1C1C28),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user?.email ?? 'Guest',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.heading,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          user != null
+                              ? 'Backed up to your account'
+                              : 'Saved on this device only',
+                          style: AppText.label.copyWith(
+                            color: AppColors.ink.withValues(alpha: 0.75),
+                          ),
+                        ),
+                      ],
                     ),
-                  );
-                },
-              ),
-              const GlassDivider(),
-              GlassListTile(
-                leading: const Icon(CupertinoIcons.square_arrow_left,
-                    color: AppColors.applePink, size: 20),
-                title: const Text('Sign Out / Reset Session',
-                    style: TextStyle(
-                        color: AppColors.applePink,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 15)),
-                onTap: () async {
-                  await supabase.signOut();
-                  if (context.mounted) {
-                    Navigator.pushAndRemoveUntil(
-                      context,
-                      CupertinoPageRoute(builder: (_) => const AuthScreen()),
-                      (route) => false,
-                    );
-                  }
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 30),
-
-          // ── Footer ───────────────────────────────────────────────
-          const Center(
-            child: Text(
-              'STASH Pro • v1.0.0 (Production Build)\nLiquid Glass Design System · iOS 27 Engine',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppColors.textTertiary,
-                fontSize: 12,
-                height: 1.5,
+                  ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(height: 40),
-        ],
+            _title('Storage'),
+            RowGroup(
+              children: [
+                InfoRow(
+                  icon: CupertinoIcons.cloud_upload,
+                  title: 'Cloudflare R2',
+                  subtitle: r2.isConfigured ? 'Connected' : 'Local simulation',
+                  trailing: _chevron,
+                  onTap: _showR2ConfigSheet,
+                ),
+                InfoRow(
+                  icon: CupertinoIcons.arrow_2_circlepath,
+                  title: 'Cloud backup',
+                  subtitle: _syncStatus(user != null),
+                  trailing: sync.running
+                      ? const CupertinoActivityIndicator(color: AppColors.ink)
+                      : null,
+                  onTap: user == null || sync.running ? null : _syncNow,
+                ),
+              ],
+            ),
+            if (user != null) ...[
+              _title('Assistant'),
+              RowGroup(
+                children: [
+                  InfoRow(
+                    icon: CupertinoIcons.chat_bubble_text,
+                    title: 'Smart answers',
+                    subtitle:
+                        'Sends your question and the titles, tags and notes of related items to Groq.',
+                    trailing: CupertinoSwitch(
+                      value: _app.get('aiAllowed') == true,
+                      activeTrackColor: AppColors.ink,
+                      onChanged: (on) async {
+                        await _app.put('aiAllowed', on);
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            _title('Security'),
+            const RowGroup(
+              children: [
+                InfoRow(
+                  icon: CupertinoIcons.lock_shield,
+                  title: 'Row level security',
+                  subtitle: 'Users cannot read each other\'s data.',
+                ),
+                InfoRow(
+                  icon: CupertinoIcons.eye_slash,
+                  title: 'No secrets in the app',
+                  subtitle:
+                      'No service-role key or private secret is embedded.',
+                ),
+                InfoRow(
+                  icon: CupertinoIcons.doc,
+                  title: 'Document storage',
+                  subtitle: 'PDFs are stored in Cloudflare R2.',
+                ),
+                InfoRow(
+                  icon: CupertinoIcons.chat_bubble_text,
+                  title: 'Assistant limits',
+                  subtitle:
+                      'It can only suggest changes. You confirm each one.',
+                ),
+              ],
+            ),
+            _title('Account'),
+            RowGroup(
+              children: [
+                InfoRow(
+                  icon: CupertinoIcons.square_arrow_left,
+                  title: user == null
+                      ? 'Sign in or create an account'
+                      : _unsaved > 0
+                          ? 'Tap again to sign out anyway'
+                          : 'Sign out',
+                  subtitle: _unsaved > 0
+                      ? '$_unsaved changes are not backed up and would be lost.'
+                      : null,
+                  destructive: user != null,
+                  onTap: _signOut,
+                ),
+              ],
+            ),
+            const SizedBox(height: 32),
+            Text(
+              'Stash 1.0.0',
+              textAlign: TextAlign.center,
+              style: AppText.label,
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _securityTile(String title, String description) {
-    return GlassListTile(
-      leading: const Icon(CupertinoIcons.checkmark_seal_fill,
-          color: AppColors.appleGreen, size: 18),
-      title: Text(title,
-          style: const TextStyle(
-              color: AppColors.textPrimary,
-              fontWeight: FontWeight.w600,
-              fontSize: 13.5)),
-      subtitle: Text(description,
-          style: const TextStyle(
-              color: AppColors.textSecondary, fontSize: 12, height: 1.4)),
-    );
-  }
+  Widget _title(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 32, 4, 12),
+        child: SectionTitle(title: text),
+      );
 
-  void _showR2ConfigDialog() {
+  void _showR2ConfigSheet() {
     final accountIdController = TextEditingController();
     final bucketController = TextEditingController();
     final domainController = TextEditingController();
 
-    showCupertinoDialog(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: const Text('Configure Cloudflare R2'),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Column(
-            children: [
-              const Text(
-                'Enter Cloudflare R2 credentials to switch from local simulation to cloud storage.',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              CupertinoTextField(
-                controller: accountIdController,
-                placeholder: 'Account ID',
-                placeholderStyle:
-                    const TextStyle(fontSize: 12, color: Colors.grey),
-                style: const TextStyle(fontSize: 12, color: Colors.white),
-              ),
-              const SizedBox(height: 8),
-              CupertinoTextField(
-                controller: bucketController,
-                placeholder: 'Bucket Name',
-                placeholderStyle:
-                    const TextStyle(fontSize: 12, color: Colors.grey),
-                style: const TextStyle(fontSize: 12, color: Colors.white),
-              ),
-              const SizedBox(height: 8),
-              CupertinoTextField(
-                controller: domainController,
-                placeholder: 'Public Domain (https://pub-...)',
-                placeholderStyle:
-                    const TextStyle(fontSize: 12, color: Colors.grey),
-                style: const TextStyle(fontSize: 12, color: Colors.white),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            child: const Text('Cancel'),
-            onPressed: () => Navigator.pop(ctx),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            child: const Text('Save'),
-            onPressed: () {
-              if (accountIdController.text.isNotEmpty &&
-                  bucketController.text.isNotEmpty) {
-                CloudflareR2Service.instance.configure(
-                  accountId: accountIdController.text.trim(),
-                  bucketName: bucketController.text.trim(),
-                  publicDomain: domainController.text.trim().isNotEmpty
-                      ? domainController.text.trim()
-                      : CloudflareR2Service.defaultPublicDomain,
-                );
-                setState(() {});
-              }
-              Navigator.pop(ctx);
-            },
-          ),
+    showAppSheet(
+      context,
+      (ctx) => _ConfigSheet(
+        title: 'Cloudflare R2',
+        message:
+            'Add your bucket details to switch from local simulation to cloud storage.',
+        fields: [
+          (accountIdController, 'Account ID'),
+          (bucketController, 'Bucket name'),
+          (domainController, 'Public domain (https://pub-...)'),
         ],
+        action: 'Save',
+        onSubmit: () {
+          if (accountIdController.text.isNotEmpty &&
+              bucketController.text.isNotEmpty) {
+            CloudflareR2Service.instance.configure(
+              accountId: accountIdController.text.trim(),
+              bucketName: bucketController.text.trim(),
+              publicDomain: domainController.text.trim().isNotEmpty
+                  ? domainController.text.trim()
+                  : CloudflareR2Service.defaultPublicDomain,
+            );
+            setState(() {});
+          }
+          Navigator.pop(ctx);
+        },
       ),
     );
   }
 
-  void _showSupabaseConfigDialog() {
-    final urlController = TextEditingController();
-    final keyController = TextEditingController();
+  String _syncStatus(bool signedIn) {
+    if (!SupabaseService.instance.isInitialized) return 'Not set up yet';
+    if (!signedIn) return 'Sign in to back up your vault';
+    final sync = ref.read(syncProvider);
+    if (sync.running) return 'Syncing';
+    final waiting = ref.read(syncProvider.notifier).pendingCount;
+    if (sync.failed) {
+      return waiting > 0
+          ? 'Could not sync. $waiting changes waiting.'
+          : 'Could not sync. Tap to try again.';
+    }
+    final last = sync.lastSynced;
+    if (last == null) return 'Tap to sync';
+    final minutes = DateTime.now().difference(last).inMinutes;
+    return minutes < 1
+        ? 'Up to date'
+        : minutes < 60
+            ? 'Synced $minutes min ago'
+            : 'Synced ${last.day}/${last.month}, ${TimeOfDay.fromDateTime(last).format(context)}';
+  }
 
-    showCupertinoDialog(
-      context: context,
-      builder: (ctx) => CupertinoAlertDialog(
-        title: const Text('Configure Supabase Project'),
-        content: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Column(
-            children: [
-              const Text(
-                'Enter your Supabase URL & Public Anon Key.',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              CupertinoTextField(
-                controller: urlController,
-                placeholder: 'https://xxx.supabase.co',
-                placeholderStyle:
-                    const TextStyle(fontSize: 12, color: Colors.grey),
-                style: const TextStyle(fontSize: 12, color: Colors.white),
-              ),
-              const SizedBox(height: 8),
-              CupertinoTextField(
-                controller: keyController,
-                placeholder: 'Public Anon Key',
-                placeholderStyle:
-                    const TextStyle(fontSize: 12, color: Colors.grey),
-                style: const TextStyle(fontSize: 12, color: Colors.white),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            child: const Text('Cancel'),
-            onPressed: () => Navigator.pop(ctx),
-          ),
-          CupertinoDialogAction(
-            isDefaultAction: true,
-            child: const Text('Connect'),
-            onPressed: () async {
-              if (urlController.text.isNotEmpty &&
-                  keyController.text.isNotEmpty) {
-                await SupabaseService.instance.initialize(
-                  supabaseUrl: urlController.text.trim(),
-                  supabaseAnonKey: keyController.text.trim(),
-                );
-                setState(() {});
-              }
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-          ),
-        ],
-      ),
+  Future<void> _syncNow() async {
+    final ok = await ref.read(syncProvider.notifier).sync();
+    showNotice(ok
+        ? 'Everything is backed up'
+        : 'Could not sync. Check your internet.');
+  }
+
+  Future<void> _signOut() async {
+    if (SupabaseService.instance.isAuthenticated) {
+      final waiting =
+          await ref.read(syncProvider.notifier).leave(force: _unsaved > 0);
+      if (!mounted) return;
+      if (waiting > 0) {
+        setState(() => _unsaved = waiting);
+        return;
+      }
+      await SupabaseService.instance.signOut();
+      if (!mounted) return;
+    }
+    Navigator.pushAndRemoveUntil(
+      context,
+      CupertinoPageRoute(builder: (_) => const AuthScreen()),
+      (route) => false,
     );
   }
 }
 
-class _SectionHeader extends StatelessWidget {
+class _ConfigSheet extends StatelessWidget {
   final String title;
-  const _SectionHeader({required this.title});
+  final String message;
+  final List<(TextEditingController, String)> fields;
+  final String action;
+  final VoidCallback onSubmit;
+
+  const _ConfigSheet({
+    required this.title,
+    required this.message,
+    required this.fields,
+    required this.action,
+    required this.onSubmit,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 8),
-      child: Text(
-        title,
-        style: const TextStyle(
-          color: AppColors.textTertiary,
-          fontSize: 11.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.8,
-        ),
+    return AppSheet(
+      title: title,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(message,
+              style: AppText.body.copyWith(color: AppColors.inkMuted)),
+          const SizedBox(height: 20),
+          for (final (controller, placeholder) in fields) ...[
+            AppField(controller: controller, placeholder: placeholder),
+            const SizedBox(height: 10),
+          ],
+          const SizedBox(height: 14),
+          AppButton(label: action, onTap: onSubmit),
+        ],
       ),
     );
   }

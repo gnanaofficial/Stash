@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../models/collection.dart';
 import '../models/resource.dart';
-import '../services/supabase_service.dart';
+import '../services/auto_file.dart';
 
 class CollectionsNotifier extends Notifier<List<CollectionModel>> {
   Box<CollectionModel> get _box => Hive.box<CollectionModel>('collections');
@@ -12,7 +12,6 @@ class CollectionsNotifier extends Notifier<List<CollectionModel>> {
     if (_box.isEmpty) {
       for (final col in defaultCollections) {
         _box.put(col.id, col);
-        SupabaseService.instance.syncCollection(col);
       }
     }
     return _box.values.toList();
@@ -20,25 +19,61 @@ class CollectionsNotifier extends Notifier<List<CollectionModel>> {
 
   Future<void> addCollection(CollectionModel collection) async {
     await _box.put(collection.id, collection);
-    await SupabaseService.instance.syncCollection(collection);
     state = _box.values.toList();
   }
 
+  /// Returns the id of the catch-all collection, creating it if needed.
+  Future<String> ensureUnsorted() async {
+    if (!_box.containsKey(unsortedId)) {
+      await addCollection(CollectionModel(
+        id: unsortedId,
+        name: 'Unsorted',
+        emoji: 'icon_0',
+        colorIndex: 0,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+        description: 'Items waiting for a collection',
+      ));
+    }
+    return unsortedId;
+  }
+
+  /// The [ids] that can be used, creating missing site collections. One the
+  /// user deleted is not brought back.
+  Future<List<String>> ensureAll(List<String> ids) async {
+    final usable = <String>[];
+    for (final id in ids) {
+      if (!_box.containsKey(id)) {
+        if (!siteCollectionIds.contains(id) ||
+            _app?.get('removed/$id') == true) {
+          continue;
+        }
+        await addCollection(defaultCollections.firstWhere((c) => c.id == id));
+      }
+      usable.add(id);
+    }
+    return usable;
+  }
+
+  Box<dynamic>? get _app =>
+      Hive.isBoxOpen('app') ? Hive.box<dynamic>('app') : null;
+
+  /// Items that were only in this collection move to Unsorted.
   Future<void> deleteCollection(String id) async {
-    await _box.delete(id);
     final resBox = Hive.box<ResourceModel>('resources');
     for (final r in resBox.values.toList()) {
-      if (r.collectionIds.contains(id)) {
-        r.collectionIds.remove(id);
-        if (r.collectionIds.isEmpty) {
-          await resBox.delete(r.id);
-        } else {
-          r.collectionId = r.collectionIds.first;
-          await r.save();
-        }
-      }
+      if (!r.collectionIds.contains(id) && r.collectionId != id) continue;
+      final left = r.collectionIds.where((c) => c != id).toList();
+      if (left.isEmpty) left.add(await ensureUnsorted());
+      r
+        ..collectionIds = left
+        ..collectionId = left.first;
+      await r.save();
     }
+    await _box.delete(id);
+    if (siteCollectionIds.contains(id)) await _app?.put('removed/$id', true);
     state = _box.values.toList();
+    ref.invalidate(resourcesProvider);
   }
 }
 
@@ -50,17 +85,20 @@ class ResourcesNotifier extends Notifier<List<ResourceModel>> {
   Box<ResourceModel> get _box => Hive.box<ResourceModel>('resources');
 
   @override
-  List<ResourceModel> build() => _box.values.toList();
+  List<ResourceModel> build() => _newestFirst();
+
+  /// Hive orders by id, which is random, so sort by when items were saved.
+  List<ResourceModel> _newestFirst() =>
+      _box.values.toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
   Future<void> addResource(ResourceModel resource) async {
     await _box.put(resource.id, resource);
-    await SupabaseService.instance.syncResource(resource);
-    state = _box.values.toList();
+    state = _newestFirst();
   }
 
   Future<void> deleteResource(String id) async {
     await _box.delete(id);
-    state = _box.values.toList();
+    state = _newestFirst();
   }
 
   Future<void> toggleFavorite(String id) async {
@@ -68,8 +106,7 @@ class ResourcesNotifier extends Notifier<List<ResourceModel>> {
     if (res != null) {
       res.isFavorite = !res.isFavorite;
       await res.save();
-      await SupabaseService.instance.syncResource(res);
-      state = _box.values.toList();
+      state = _newestFirst();
     }
   }
 
@@ -79,13 +116,24 @@ class ResourcesNotifier extends Notifier<List<ResourceModel>> {
     if (res != null && !res.collectionIds.contains(collectionId)) {
       res.collectionIds.add(collectionId);
       await res.save();
-      await SupabaseService.instance.syncResource(res);
-      state = _box.values.toList();
+      state = _newestFirst();
     }
   }
 
+  /// Put a resource in exactly one collection and mark it sorted.
+  Future<void> moveToCollection(String resourceId, String collectionId) async {
+    final res = _box.get(resourceId);
+    if (res == null) return;
+    res
+      ..collectionId = collectionId
+      ..collectionIds = [collectionId]
+      ..processingState = 'organized';
+    await addResource(res);
+  }
+
   /// Remove resource from a collection
-  Future<void> unlinkFromCollection(String resourceId, String collectionId) async {
+  Future<void> unlinkFromCollection(
+      String resourceId, String collectionId) async {
     final res = _box.get(resourceId);
     if (res != null && res.collectionIds.contains(collectionId)) {
       res.collectionIds.remove(collectionId);
@@ -94,9 +142,8 @@ class ResourcesNotifier extends Notifier<List<ResourceModel>> {
       } else {
         res.collectionId = res.collectionIds.first;
         await res.save();
-        await SupabaseService.instance.syncResource(res);
       }
-      state = _box.values.toList();
+      state = _newestFirst();
     }
   }
 
@@ -111,15 +158,13 @@ class ResourcesNotifier extends Notifier<List<ResourceModel>> {
           r.description.toLowerCase().contains(q) ||
           r.url.toLowerCase().contains(q) ||
           r.notes.toLowerCase().contains(q) ||
-          (r.locationName != null && r.locationName!.toLowerCase().contains(q)) ||
+          (r.locationName != null &&
+              r.locationName!.toLowerCase().contains(q)) ||
           r.tags.any((t) => t.toLowerCase().contains(q));
     }).toList();
   }
 
-  List<ResourceModel> get recent {
-    final sorted = [...state]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return sorted.take(20).toList();
-  }
+  List<ResourceModel> get recent => state.take(20).toList();
 }
 
 final resourcesProvider =

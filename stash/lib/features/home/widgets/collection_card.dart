@@ -1,174 +1,160 @@
-import 'package:flutter/cupertino.dart';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../core/models/collection.dart';
+import '../../../core/models/resource.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/theme/liquid_glass.dart';
+import '../../../core/theme/components.dart';
+import '../../../core/theme/resource_components.dart';
 
+/// A folder in the collection's colour. The newest saved items (up to three)
+/// peek out of the top, so a full folder looks different from an empty one.
 class CollectionCard extends StatelessWidget {
   final CollectionModel collection;
-  final int resourceCount;
+  final List<ResourceModel> resources;
   final VoidCallback onTap;
 
   const CollectionCard({
     super.key,
     required this.collection,
-    required this.resourceCount,
+    required this.resources,
     required this.onTap,
   });
 
-  IconData _getIcon() {
-    final name = collection.name.toLowerCase();
-    final id = collection.id.toLowerCase();
-    if (name.contains('git') || name.contains('dev') || name.contains('code') || id.contains('github')) {
-      return CupertinoIcons.chevron_left_slash_chevron_right;
-    }
-    if (name.contains('food') || name.contains('spot') || name.contains('place') || name.contains('cafe')) {
-      return CupertinoIcons.compass_fill;
-    }
-    if (name.contains('design') || name.contains('ui') || name.contains('inspo') || name.contains('art')) {
-      return CupertinoIcons.sparkles;
-    }
-    if (name.contains('learn') || name.contains('doc') || name.contains('tutorial') || name.contains('book')) {
-      return CupertinoIcons.doc_text_fill;
-    }
-    return CupertinoIcons.folder_fill;
-  }
-
-  Color _getAccentColor() {
-    switch (collection.colorIndex % 5) {
-      case 0:
-        return AppColors.appleLime;
-      case 1:
-        return AppColors.appleOrange;
-      case 2:
-        return AppColors.applePurple;
-      case 3:
-        return AppColors.appleTeal;
-      case 4:
-      default:
-        return AppColors.appleGreen;
-    }
-  }
+  static double heightFor(BuildContext context) =>
+      136 + MediaQuery.textScalerOf(context).scale(48);
 
   @override
   Widget build(BuildContext context) {
-    final accent = _getAccentColor();
-    final icon = _getIcon();
-
-    return LiquidGlass(
-      borderRadius: 22,
-      blur: 24,
+    final count = resources.length;
+    return Pressable(
       onTap: onTap,
-      tintColor: const Color(0x3314141E),
-      border: Border.all(
-        color: accent.withValues(alpha: 0.35),
-        width: 1.0,
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              accent.withValues(alpha: 0.16),
-              const Color(0x1014141E),
-            ],
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: FolderBack(
+              tone: AppColors.tone(collection.colorIndex),
+              sheets: resources.take(3).toList(),
+            ),
           ),
-        ),
-        padding: const EdgeInsets.all(14.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            // Top Row: Folder silhouette icon + count pill
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                // Frosted glowing icon container
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: accent.withValues(alpha: 0.45),
-                      width: 0.8,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: accent.withValues(alpha: 0.25),
-                        blurRadius: 10,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            top: 72,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              decoration: BoxDecoration(
+                color: AppColors.tone(collection.colorIndex),
+                borderRadius: BorderRadius.circular(AppRadius.card),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(collectionIcon(collection),
+                      size: 20, color: AppColors.ink),
+                  const Spacer(),
+                  Text(
+                    collection.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.bodyStrong.copyWith(fontSize: 16),
                   ),
-                  child: Center(
-                    child: Icon(
-                      icon,
-                      color: accent,
-                      size: 19,
+                  const SizedBox(height: 2),
+                  Text(
+                    count == 0
+                        ? 'Empty'
+                        : '$count ${count == 1 ? 'item' : 'items'}',
+                    style: AppText.label.copyWith(
+                      color: AppColors.ink.withValues(alpha: 0.72),
                     ),
                   ),
-                ),
-                // Item counter pill
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                  decoration: BoxDecoration(
-                    color: const Color(0x28FFFFFF),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: const Color(0x38FFFFFF),
-                      width: 0.6,
-                    ),
-                  ),
-                  child: Text(
-                    '$resourceCount',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-            const SizedBox(height: 10),
-            // Bottom Info: Title & Subtitle with overflow safety
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  collection.name,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14.5,
-                    letterSpacing: -0.3,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  collection.description.isNotEmpty
-                      ? collection.description
-                      : 'Vault collection',
-                  style: const TextStyle(
-                    color: AppColors.textTertiary,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w400,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
+    );
+  }
+}
+
+/// Back panel of a folder with sheets standing in it. The caller draws the
+/// front panel over the lower part.
+class FolderBack extends StatelessWidget {
+  final Color tone;
+  final List<ResourceModel> sheets;
+
+  const FolderBack({super.key, required this.tone, this.sheets = const []});
+
+  // Newest first: it sits to the right, clear of the folder tab.
+  static const _tilt = [0.07, -0.06, -0.01];
+  static const _shift = [0.62, -0.4, 0.12];
+  static const _top = [14.0, 10.0, 2.0];
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final sheetWidth = math.min(box.maxWidth * 0.52, 120.0);
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              top: 28,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color.lerp(tone, AppColors.ink, 0.2),
+                  borderRadius: const BorderRadius.only(
+                    topRight: Radius.circular(AppRadius.card),
+                    bottomLeft: Radius.circular(AppRadius.card),
+                    bottomRight: Radius.circular(AppRadius.card),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 16,
+              left: 0,
+              child: Container(
+                width: box.maxWidth * 0.42,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: Color.lerp(tone, AppColors.ink, 0.2),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(16),
+                  ),
+                ),
+              ),
+            ),
+            for (final (i, sheet) in sheets.indexed.toList().reversed)
+              Positioned(
+                top: _top[i],
+                left: (box.maxWidth - sheetWidth) / 2 * (1 + _shift[i]),
+                child: Transform.rotate(
+                  angle: _tilt[i],
+                  child: Container(
+                    width: sheetWidth,
+                    height: 92,
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(11),
+                      child: NetImage(
+                        url: sheet.thumbnailUrl,
+                        icon: sheet.sourceVectorIcon,
+                        tone: AppColors.sourceTone(sheet.source),
+                        iconSize: 20,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

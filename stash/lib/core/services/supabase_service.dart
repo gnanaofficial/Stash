@@ -1,135 +1,104 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../models/collection.dart';
-import '../models/resource.dart';
+
+/// True for keys that open the whole database. They must never be in an app,
+/// because anyone can pull them out of it.
+bool isSecretKey(String key) {
+  if (key.startsWith('sb_secret_')) return true;
+  final parts = key.split('.');
+  if (parts.length != 3) return false;
+  try {
+    final claims =
+        jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))))
+            as Map;
+    return claims['role'] == 'service_role';
+  } catch (_) {
+    return false;
+  }
+}
+
+class AssistantUnavailable implements Exception {
+  /// Short code from the server, such as `ai_busy` or `daily_limit`.
+  final String code;
+  const AssistantUnavailable(this.code);
+}
 
 class SupabaseService {
-  static final SupabaseService instance = SupabaseService._internal();
-  factory SupabaseService() => instance;
-  SupabaseService._internal();
+  static final SupabaseService instance = SupabaseService._();
+  SupabaseService._();
 
-  /// Enter your Supabase Project credentials here
-  static const String defaultUrl = 'https://fnbjscfmuauizyrvlyac.supabase.co';
-  static const String defaultAnonKey =
-      'sb_publishable_YwWvPKAQEPY9eDz8B0gGew_LIKAld8-';
+  // Filled in from env.json: flutter run --dart-define-from-file=env.json
+  static const _url = String.fromEnvironment('SUPABASE_URL');
+  static const _key = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
 
   bool _isInitialized = false;
   bool get isInitialized => _isInitialized;
 
-  SupabaseClient? get client {
-    if (!_isInitialized) return null;
-    return Supabase.instance.client;
-  }
-
+  SupabaseClient? get client =>
+      _isInitialized ? Supabase.instance.client : null;
   User? get currentUser => client?.auth.currentUser;
   bool get isAuthenticated => currentUser != null;
 
-  Stream<AuthState> get authStateChanges =>
-      _isInitialized ? client!.auth.onAuthStateChange : const Stream.empty();
-
-  Future<void> initialize(
-      {String? supabaseUrl, String? supabaseAnonKey}) async {
-    final url = supabaseUrl ?? defaultUrl;
-    final anonKey = supabaseAnonKey ?? defaultAnonKey;
-
-    if (url == defaultUrl || anonKey == defaultAnonKey) {
-      debugPrint('[Supabase] Offline/Local cache mode active.');
+  Future<void> initialize() async {
+    if (_url.isEmpty || _key.isEmpty) {
+      debugPrint('[Supabase] No keys in this build, working offline only.');
       return;
     }
-
+    if (isSecretKey(_key)) {
+      debugPrint('[Supabase] REFUSED: env.json holds a secret key. '
+          'Use the publishable key instead.');
+      return;
+    }
     try {
-      await Supabase.initialize(
-        url: url,
-        anonKey: anonKey,
-      );
+      await Supabase.initialize(url: _url, publishableKey: _key);
       _isInitialized = true;
-      debugPrint('[Supabase] Initialized successfully with cloud backend.');
     } catch (e) {
-      debugPrint('[Supabase] Init note: $e');
+      debugPrint('[Supabase] Could not start: $e');
     }
   }
 
-  // --- Auth Methods ---
-
-  Future<AuthResponse?> signUp({
+  /// True when signed in, false when the email has to be confirmed first.
+  Future<bool> signUp({
     required String email,
     required String password,
     String? username,
   }) async {
-    if (!_isInitialized || client == null) return null;
-    return await client!.auth.signUp(
+    final response = await client!.auth.signUp(
       email: email,
       password: password,
-      data: {'username': username ?? email.split('@')[0]},
+      data: {
+        'username': username == null || username.isEmpty
+            ? email.split('@')[0]
+            : username
+      },
     );
+    return response.session != null;
   }
 
-  Future<AuthResponse?> signIn({
-    required String email,
-    required String password,
-  }) async {
-    if (!_isInitialized || client == null) return null;
-    return await client!.auth.signInWithPassword(
-      email: email,
-      password: password,
-    );
+  Future<void> signIn({required String email, required String password}) async {
+    await client!.auth.signInWithPassword(email: email, password: password);
   }
 
   Future<void> signOut() async {
-    if (!_isInitialized || client == null) return;
-    await client!.auth.signOut();
+    // Only this device; other phones stay signed in.
+    await client?.auth.signOut(scope: SignOutScope.local);
   }
 
-  // --- Sync Methods ---
-
-  Future<void> syncResource(ResourceModel resource) async {
-    if (!_isInitialized || client == null) return;
+  /// Sends the conversation to the assistant function on the server.
+  Future<Map<String, dynamic>> askAssistant(
+      List<Map<String, String>> messages) async {
     try {
-      final uid = currentUser?.id;
-      final payload = {
-        'id': resource.id,
-        if (uid != null) 'user_id': uid,
-        'collection_id': resource.collectionId,
-        'collection_ids': resource.collectionIds,
-        'url': resource.url,
-        'title': resource.title,
-        'description': resource.description,
-        'thumbnail_url': resource.thumbnailUrl,
-        'type': resource.type.name,
-        'source': resource.source,
-        'notes': resource.notes,
-        'latitude': resource.latitude,
-        'longitude': resource.longitude,
-        'location_name': resource.locationName,
-        'is_favorite': resource.isFavorite,
-        'tags': resource.tags,
-        'processing_state': resource.processingState,
-        'created_at': resource.createdAt.toIso8601String(),
-      };
-      await client!.from('resources').upsert(payload);
-    } catch (e) {
-      debugPrint('[Supabase] Sync resource failed: $e');
-    }
-  }
-
-  Future<void> syncCollection(CollectionModel collection) async {
-    if (!_isInitialized || client == null) return;
-    try {
-      final uid = currentUser?.id;
-      final payload = {
-        'id': collection.id,
-        if (uid != null) 'user_id': uid,
-        'name': collection.name,
-        'emoji': collection.emoji,
-        'color_index': collection.colorIndex,
-        'description': collection.description,
-        'tags': collection.tags,
-        'created_at': collection.createdAt.toIso8601String(),
-        'updated_at': collection.updatedAt.toIso8601String(),
-      };
-      await client!.from('collections').upsert(payload);
-    } catch (e) {
-      debugPrint('[Supabase] Sync collection failed: $e');
+      final response = await client!.functions.invoke('assistant',
+          body: {'messages': messages}).timeout(const Duration(seconds: 40));
+      return (response.data as Map).cast<String, dynamic>();
+    } on FunctionException catch (e) {
+      final details = e.details;
+      throw AssistantUnavailable(details is Map && details['error'] is String
+          ? details['error'] as String
+          : 'server_error');
+    } catch (_) {
+      throw const AssistantUnavailable('no_connection');
     }
   }
 }
