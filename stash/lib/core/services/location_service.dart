@@ -14,10 +14,10 @@ Future<Position?> currentPosition() async {
       return null;
     }
     try {
-      // Asking Android directly at normal accuracy avoids Google's
-      // "Location Accuracy" pop-up; a map of places needs no better.
+      // Asking Android directly avoids Google's "Location Accuracy" pop-up.
+      // High accuracy turns GPS on; lower ones can keep returning an old city.
       return await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.medium,
+        desiredAccuracy: LocationAccuracy.high,
         forceAndroidLocationManager: true,
       ).timeout(const Duration(seconds: 10));
     } catch (_) {
@@ -42,4 +42,15 @@ Future<FoundPlace?> currentPlace() async {
     if (parts.isNotEmpty) name = parts.join(', ');
   } catch (_) {} // the coordinates are still right without a name
   return FoundPlace(name, at.latitude, at.longitude);
+}
+
+/// City and state from the phone's own address lookup.
+Future<(String, String)?> cityNameAt(double latitude, double longitude) async {
+  final marks = await placemarkFromCoordinates(latitude, longitude)
+      .timeout(const Duration(seconds: 8));
+  for (final mark in marks) {
+    final name = mark.locality ?? '';
+    if (name.isNotEmpty) return (name, mark.administrativeArea ?? '');
+  }
+  return null;
 }

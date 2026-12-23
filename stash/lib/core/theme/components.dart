@@ -1,17 +1,8 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'app_theme.dart';
 
-/// Staggered fade-and-rise used once when a screen opens.
-extension Entrance on Widget {
-  Widget entrance(BuildContext context, {int index = 0}) {
-    if (MediaQuery.disableAnimationsOf(context)) return this;
-    return animate(delay: (index.clamp(0, 7) * 45).ms)
-        .fadeIn(duration: 280.ms, curve: Curves.easeOut)
-        .moveY(begin: 14, end: 0, duration: 420.ms, curve: Curves.easeOutCubic);
-  }
-}
+export 'reveal.dart';
 
 /// Base for everything tappable: press scale, hover tint and focus ring.
 class Pressable extends StatefulWidget {
@@ -199,7 +190,14 @@ class RoundIconButton extends StatelessWidget {
             height: size,
             decoration:
                 BoxDecoration(color: background, shape: BoxShape.circle),
-            child: Icon(icon, size: size * 0.45, color: foreground),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 260),
+              switchInCurve: Curves.easeOutBack,
+              transitionBuilder: (child, value) =>
+                  ScaleTransition(scale: value, child: child),
+              child: Icon(icon,
+                  key: ValueKey(icon), size: size * 0.45, color: foreground),
+            ),
           ),
           if (badge > 0)
             Positioned(
@@ -454,6 +452,8 @@ class AppField extends StatefulWidget {
   final TextInputAction? textInputAction;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
+  final Iterable<String>? autofillHints;
+  final bool autofocus;
 
   const AppField({
     super.key,
@@ -467,6 +467,8 @@ class AppField extends StatefulWidget {
     this.textInputAction,
     this.onChanged,
     this.onSubmitted,
+    this.autofillHints,
+    this.autofocus = false,
   });
 
   @override
@@ -504,6 +506,10 @@ class _AppFieldState extends State<AppField> {
       textInputAction: widget.textInputAction,
       onChanged: widget.onChanged,
       onSubmitted: widget.onSubmitted,
+      autofillHints: widget.autofillHints,
+      autofocus: widget.autofocus,
+      autocorrect: !widget.obscure && widget.autofillHints == null,
+      enableSuggestions: !widget.obscure,
       padding: EdgeInsets.fromLTRB(icon == null ? 18 : 10, 15, 14, 15),
       prefix: icon == null
           ? null
@@ -557,7 +563,16 @@ class ScreenTitle extends StatelessWidget {
           Expanded(
             child: Semantics(
               header: true,
-              child: Text(title, style: AppText.title.copyWith(fontSize: 36)),
+              // Shrinks rather than wrapping, which would push the page down.
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  style: AppText.title.copyWith(fontSize: 36),
+                ),
+              ),
             ),
           ),
           if (trailing != null) ...[const SizedBox(width: 12), trailing!],
@@ -618,16 +633,20 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Semantics(
-            header: true,
-            child: Text(title, style: AppText.heading),
+    // Same height with or without an action, so sections space evenly.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(title, style: AppText.heading),
+            ),
           ),
-        ),
-        if (trailing != null) trailing!,
-      ],
+          if (trailing != null) trailing!,
+        ],
+      ),
     );
   }
 }
@@ -771,6 +790,9 @@ class InfoRow extends StatelessWidget {
   final VoidCallback? onTap;
   final bool destructive;
 
+  /// Space at the sides. Zero in sheets, where rows line up with the title.
+  final double inset;
+
   const InfoRow({
     super.key,
     required this.icon,
@@ -779,12 +801,13 @@ class InfoRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.destructive = false,
+    this.inset = 16,
   });
 
   @override
   Widget build(BuildContext context) {
     final row = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: EdgeInsets.symmetric(horizontal: inset, vertical: 14),
       child: Row(
         children: [
           Container(
@@ -836,6 +859,12 @@ Future<T?> showAppSheet<T>(BuildContext context, WidgetBuilder builder) {
     backgroundColor: Colors.transparent,
     barrierColor: AppColors.ink.withValues(alpha: 0.45),
     constraints: const BoxConstraints(maxWidth: 640),
+    sheetAnimationStyle: const AnimationStyle(
+      duration: Duration(milliseconds: 420),
+      curve: Curves.easeOutCubic,
+      reverseDuration: Duration(milliseconds: 260),
+      reverseCurve: Curves.easeInCubic,
+    ),
     builder: builder,
   );
 }

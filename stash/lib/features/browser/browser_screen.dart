@@ -7,6 +7,7 @@ import '../../core/models/resource.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/services/link_preview_service.dart';
 import '../../core/services/page_reader.dart';
+import '../../core/services/prefs.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
 import '../add/item_actions.dart';
@@ -15,7 +16,7 @@ import '../add/item_actions.dart';
 /// a web page view cannot show them.
 Future<void> openResource(BuildContext context, ResourceModel item) async {
   if (!isWebLink(item.url)) return;
-  if (item.type == ResourceType.document) {
+  if (item.type == ResourceType.document || Prefs.isOn(Prefs.openOutside)) {
     await launchUrl(Uri.parse(item.url), mode: LaunchMode.externalApplication);
     return;
   }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- While the process starts. Stash is always light, so dark mode uses the same. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/stash_lime</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_box</item>
+    </style>
+    <!-- Behind the Flutter UI while it runs -->
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@color/stash_canvas</item>
+    </style>
+</resources>

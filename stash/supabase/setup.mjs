@@ -1,5 +1,7 @@
-// Creates the Stash tables in your Supabase project.
-//   node supabase/setup.mjs
+// Sets up Stash in your Supabase project. For the owner only.
+//   node supabase/setup.mjs                      creates the tables
+//   node supabase/setup.mjs admins a@x.com ...   makes exactly these accounts admins
+//   node supabase/setup.mjs code                 sets the secret admin code
 // Asks for the connection string. Nothing you type is shown, saved or logged.
 import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -11,7 +13,14 @@ import { Writable } from 'node:stream'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
-const TABLES = ['collections', 'resources', 'ai_usage']
+const STEPS = [
+  { file: '20261222120000_init.sql', closed: ['collections', 'resources', 'ai_usage'], readable: [] },
+  {
+    file: '20261223120000_admins.sql',
+    closed: ['admins', 'admin_changes', 'admin_approvals'],
+    readable: ['app_settings', 'featured_places'],
+  },
+]
 const CA = 'https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt'
 
 /** Checks the string and returns connection settings, or throws a clear message. */
@@ -40,38 +49,86 @@ export function readConnection(text, projectRef, password) {
   return { user, host, port: Number(port), database, password: secret, needsPassword: !secret }
 }
 
-/** Creates the tables once, all or nothing, then checks the access rules. */
-export async function setUp(query, sql) {
-  const existing = await query(
-    `select relname from pg_class where relnamespace = 'public'::regnamespace
-     and relkind = 'r' and relname in ('collections', 'resources', 'ai_usage')`,
-  )
-  if (existing.rows.length === TABLES.length) return 'already'
-  if (existing.rows.length > 0) {
-    throw new Error(
-      `This project already has: ${existing.rows.map((r) => r.relname).join(', ')}. ` +
-        'Nothing was changed, so your data is safe.',
+/** Creates what is missing, all or nothing per step, then checks the access rules. */
+export async function setUp(query, readSql) {
+  const created = []
+  for (const step of STEPS) {
+    const tables = [...step.closed, ...step.readable]
+    const names = tables.map((t) => `'${t}'`).join(', ')
+    const existing = await query(
+      `select relname from pg_class where relnamespace = 'public'::regnamespace
+       and relkind = 'r' and relname in (${names})`,
     )
+    if (existing.rows.length === tables.length) continue
+    if (existing.rows.length > 0) {
+      throw new Error(
+        `This project already has: ${existing.rows.map((r) => r.relname).join(', ')}. ` +
+          'Nothing was changed, so your data is safe.',
+      )
+    }
+    await query('begin')
+    try {
+      await query(readSql(step.file))
+      const check = await query(
+        `select c.relname, c.relrowsecurity as protected,
+                has_table_privilege('anon', c.oid, 'select') as reads,
+                has_table_privilege('anon', c.oid, 'insert, update, delete') as writes
+         from pg_class c where c.relnamespace = 'public'::regnamespace
+         and c.relkind = 'r' and c.relname in (${names})`,
+      )
+      const wrong = check.rows.some(
+        (r) => !r.protected || r.writes || (r.reads && !step.readable.includes(r.relname)),
+      )
+      if (check.rows.length !== tables.length || wrong) {
+        throw new Error('The access rules did not apply correctly.')
+      }
+      await query('commit')
+    } catch (error) {
+      await query('rollback')
+      throw error
+    }
+    created.push(step.file)
+  }
+  if (created.length > 0) await query(`notify pgrst, 'reload schema'`)
+  return created
+}
+
+/** Makes exactly these accounts admins. Changes nothing if one has no account. */
+export async function setAdmins(query, emails) {
+  const wanted = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))]
+  if (wanted.length === 0) throw new Error('Name at least one email.')
+  const found = await query(
+    'select id, email from auth.users where lower(email) = any($1::text[])', [wanted])
+  const missing = wanted.filter((e) => !found.rows.some((r) => r.email.toLowerCase() === e))
+  if (missing.length > 0) {
+    throw new Error(`No Stash account yet for: ${missing.join(', ')}. ` +
+      'They must sign up in the app first. Nothing was changed.')
   }
   await query('begin')
   try {
-    await query(sql)
-    const check = await query(
-      `select c.relname, c.relrowsecurity as protected,
-              has_table_privilege('anon', c.oid, 'select, insert, update, delete') as open
-       from pg_class c where c.relnamespace = 'public'::regnamespace
-       and c.relkind = 'r' and c.relname in ('collections', 'resources', 'ai_usage')`,
-    )
-    if (check.rows.length !== TABLES.length || check.rows.some((r) => !r.protected || r.open)) {
-      throw new Error('The access rules did not apply correctly.')
+    await query('delete from public.admins where user_id <> all($1::uuid[])',
+      [found.rows.map((r) => r.id)])
+    for (const r of found.rows) {
+      await query(
+        `insert into public.admins (user_id, name) values ($1, $2)
+         on conflict (user_id) do update set name = excluded.name`, [r.id, r.email])
     }
     await query('commit')
   } catch (error) {
     await query('rollback')
     throw error
   }
-  await query(`notify pgrst, 'reload schema'`)
-  return 'created'
+  return wanted
+}
+
+/** Stores only a scrambled form of the code, which cannot be read back. */
+export async function setCode(query, code) {
+  if (code.length < 8) throw new Error('Use at least 8 characters.')
+  await query(
+    `insert into private.admin_code (hash)
+     values (extensions.crypt($1, extensions.gen_salt('bf', 10)))
+     on conflict (only_row) do update set hash = excluded.hash`, [code])
+  await query('delete from private.code_attempts')
 }
 
 function ask(question) {
@@ -116,6 +173,12 @@ function explain(error, host) {
 }
 
 async function main() {
+  const [command, ...rest] = process.argv.slice(2)
+  if (command && !['admins', 'code'].includes(command)) {
+    console.error('Use it with nothing, with: admins a@x.com b@y.com, or with: code')
+    process.exitCode = 1
+    return
+  }
   const { SUPABASE_URL } = JSON.parse(readFileSync(join(here, '..', 'env.json'), 'utf8'))
   const ref = new URL(SUPABASE_URL).hostname.split('.')[0]
   console.log(`Setting up Stash in project ${ref}`)
@@ -136,13 +199,22 @@ async function main() {
     const { needsPassword: _, ...connection } = settings
     client = new Client({ ...connection, ssl: { ca }, connectionTimeoutMillis: 15000 })
     await client.connect()
-    const sql = readFileSync(join(here, 'migrations', '20261222120000_init.sql'), 'utf8')
-    const result = await setUp((q) => client.query(q), sql)
-    console.log(
-      result === 'already'
-        ? 'The tables are already there. Nothing was changed.'
-        : 'Done. The tables are ready and only their owners can read them.',
-    )
+    const query = (text, values) => client.query(text, values)
+    const created = await setUp(query, (file) =>
+      readFileSync(join(here, 'migrations', file), 'utf8'))
+    if (created.length > 0) console.log('The tables are ready.')
+    if (command === 'admins') {
+      const admins = await setAdmins(query, rest)
+      console.log(`Done. Admins are now: ${admins.join(', ')}`)
+      if (admins.length === 1) console.log('With one admin, every change needs the secret code.')
+    } else if (command === 'code') {
+      const code = await ask('New admin code, at least 8 characters (hidden): ')
+      if (code !== (await ask('Type it again: '))) throw new Error('The two codes are not the same.')
+      await setCode(query, code)
+      console.log('Done. The new code works now.')
+    } else {
+      console.log(created.length > 0 ? 'Done.' : 'Everything was already there. Nothing was changed.')
+    }
   } catch (error) {
     console.error(`\nStopped: ${explain(error, host)}`)
     process.exitCode = 1

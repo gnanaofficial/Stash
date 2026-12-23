@@ -66,6 +66,9 @@ class PlaceModel extends HiveObject {
     this.notes = '',
   }) : linkedResourceIds = linkedResourceIds ?? [];
 
+  /// The price band in rupees; places saved long ago were stored with dollars.
+  String get price => priceLevel.replaceAll('\$', '\u20b9');
+
   IconData get categoryVectorIcon {
     switch (category.toLowerCase()) {
       case 'cafe':

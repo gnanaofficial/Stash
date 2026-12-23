@@ -8,18 +8,18 @@ class NavItem {
   const NavItem(this.icon, this.label);
 }
 
-/// Dark capsule whose active tab expands to show its name, with the search
-/// tab detached as its own circle.
+/// Dark capsule whose active tab expands to show its name, with one tab
+/// detached as its own circle.
 class FloatingNav extends StatelessWidget {
   final List<NavItem> items;
-  final int searchIndex;
+  final int roundIndex;
   final int selected;
   final ValueChanged<int> onSelected;
 
   const FloatingNav({
     super.key,
     required this.items,
-    required this.searchIndex,
+    required this.roundIndex,
     required this.selected,
     required this.onSelected,
   });
@@ -28,7 +28,7 @@ class FloatingNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final searching = selected == searchIndex;
+    final roundSelected = selected == roundIndex;
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.3,
       child: Row(
@@ -45,7 +45,7 @@ class FloatingNav extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (final (i, item) in items.indexed)
-                  if (i != searchIndex)
+                  if (i != roundIndex)
                     _NavTab(
                       item: item,
                       selected: i == selected,
@@ -56,22 +56,22 @@ class FloatingNav extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Pressable(
-            onTap: () => onSelected(searchIndex),
-            label: items[searchIndex].label,
-            selected: searching,
+            onTap: () => onSelected(roundIndex),
+            label: items[roundIndex].label,
+            selected: roundSelected,
             radius: AppRadius.pill,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 220),
               width: _height,
               height: _height,
               decoration: BoxDecoration(
-                color: searching ? AppColors.lime : AppColors.ink,
+                color: roundSelected ? AppColors.lime : AppColors.ink,
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                items[searchIndex].icon,
+                items[roundIndex].icon,
                 size: 22,
-                color: searching ? AppColors.ink : Colors.white,
+                color: roundSelected ? AppColors.ink : Colors.white,
               ),
             ),
           ),

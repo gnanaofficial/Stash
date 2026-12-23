@@ -94,11 +94,15 @@ class ItemMenuButton extends StatelessWidget {
   const ItemMenuButton({super.key, required this.item});
 
   @override
-  Widget build(BuildContext context) => RoundIconButton(
-        icon: CupertinoIcons.ellipsis,
-        label: 'More actions',
-        background: Colors.transparent,
-        onTap: () => showItemActions(context, item),
+  Widget build(BuildContext context) => Transform.translate(
+        // The dots, not the empty circle around them, end on the page edge.
+        offset: const Offset(12, 0),
+        child: RoundIconButton(
+          icon: CupertinoIcons.ellipsis,
+          label: 'More actions',
+          background: Colors.transparent,
+          onTap: () => showItemActions(context, item),
+        ),
       );
 }
 
@@ -112,6 +116,7 @@ void showItemActions(BuildContext context, ResourceModel item,
         InfoRow(
           icon: icon,
           title: title,
+          inset: 0,
           destructive: destructive,
           onTap: () {
             Navigator.pop(sheet);

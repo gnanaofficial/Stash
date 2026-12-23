@@ -21,6 +21,18 @@ Without keys in `env.json` the app runs offline only.
        npx supabase@latest login
        npx supabase@latest functions deploy assistant --remote=YOUR_PROJECT_REF --use-api
 
+5. **Sign-up emails.** Supabase's own mailer only reaches members of your
+   Supabase team, two emails an hour. Either turn off *Confirm email* under
+   *Authentication > Sign In / Providers > Email* while testing, or add your own
+   SMTP service under *Authentication > Emails*, which a public app needs.
+   Under *Authentication > URL Configuration* add the redirect URL
+   `com.stash.stash://login-callback` so emailed links open the app.
+
+6. **Admins.** They sign up in the app first. Then run
+   `node supabase/setup.mjs admins first@x.com second@y.com` (the full list every
+   time) and `node supabase/setup.mjs code` to set the secret code. An admin's
+   change applies when every admin accepts it or somebody enters the code.
+
 `env.json` is ignored by git.
 
 ## Checks

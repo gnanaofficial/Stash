@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.USE_FINGERPRINT"/>
 
     <application
-        android:label="STASH"
+        android:label="Stash"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="true">
@@ -27,6 +27,16 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+
+            <!-- supabase_flutter reads emailed links itself, not the router -->
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="false" />
+            <!-- Confirmation and password-reset links from email -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.stash.stash" android:host="login-callback" />
             </intent-filter>
 
             <!-- Receive shared text/URLs from Instagram, YouTube, Browsers -->

@@ -12,7 +12,11 @@ import '../../core/theme/resource_components.dart';
 
 class PlaceDetailScreen extends ConsumerStatefulWidget {
   final String placeId;
-  const PlaceDetailScreen({super.key, required this.placeId});
+
+  /// The place as found in Explore, before the user has done anything with it.
+  final PlaceModel? found;
+
+  const PlaceDetailScreen({super.key, required this.placeId, this.found});
 
   @override
   ConsumerState<PlaceDetailScreen> createState() => _PlaceDetailScreenState();
@@ -20,11 +24,21 @@ class PlaceDetailScreen extends ConsumerStatefulWidget {
 
 class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
   @override
+  void initState() {
+    super.initState();
+    if (widget.found case final found?) {
+      Future.microtask(() {
+        if (mounted) ref.read(placesProvider.notifier).remember(found);
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final places = ref.watch(placesProvider);
     final place = places.firstWhere(
       (p) => p.id == widget.placeId,
-      orElse: () => defaultCuratedPlaces.first,
+      orElse: () => widget.found ?? defaultCuratedPlaces.first,
     );
     final allResources = ref.watch(resourcesProvider);
     final linkedResources = allResources
@@ -52,10 +66,18 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _Fact(
-                          value: place.rating.toStringAsFixed(1),
-                          label: 'Rating'),
-                      _Fact(value: place.priceLevel, label: 'Price'),
-                      _Fact(value: place.city, label: 'City', flex: 2),
+                        value: switch (place.category) {
+                          'food' => 'Food',
+                          'cafe' => 'Cafe',
+                          'shopping' => 'Shopping',
+                          'hotel' => 'Stay',
+                          _ => 'Sight',
+                        },
+                        label: 'Kind',
+                      ),
+                      if (place.price.isNotEmpty)
+                        _Fact(value: place.price, label: 'Estimated price'),
+                      _Fact(value: place.city, label: 'City'),
                     ],
                   ),
                   const SizedBox(height: 24),
@@ -89,15 +111,14 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                     ],
                   ),
                   if (place.notes.isNotEmpty) ...[
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 20),
                     const SectionTitle(title: 'Notes'),
-                    const SizedBox(height: 8),
                     Text(
                       place.notes,
                       style: AppText.body.copyWith(color: AppColors.inkMuted),
                     ),
                   ],
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 20),
                   SectionTitle(
                     title: 'Linked items',
                     trailing: AppChip(
@@ -192,11 +213,14 @@ class _PlaceHero extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            NetImage(
-              url: place.imageUrl,
-              icon: place.categoryVectorIcon,
-              tone: const Color(0xFF39402E),
-              iconSize: 64,
+            Hero(
+              tag: 'place-${place.id}',
+              child: NetImage(
+                url: place.imageUrl,
+                icon: place.categoryVectorIcon,
+                tone: const Color(0xFF39402E),
+                iconSize: 64,
+              ),
             ),
             // Keeps the status bar, buttons and title readable on any photo.
             const DecoratedBox(
@@ -237,7 +261,7 @@ class _PlaceHero extends StatelessWidget {
                         if (await canLaunchUrl(url)) launchUrl(url);
                       },
                     ),
-                  ),
+                  ).entrance(context, index: 7),
                   const Spacer(),
                   Semantics(
                     header: true,
@@ -247,13 +271,13 @@ class _PlaceHero extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: AppText.display.copyWith(color: Colors.white),
                     ),
-                  ),
+                  ).entrance(context, index: 7),
                   const SizedBox(height: 10),
                   Text(
                     place.address,
                     style:
                         AppText.body.copyWith(color: const Color(0xE6FFFFFF)),
-                  ),
+                  ).entrance(context, index: 8),
                 ],
               ),
             ),
@@ -267,13 +291,11 @@ class _PlaceHero extends StatelessWidget {
 class _Fact extends StatelessWidget {
   final String value;
   final String label;
-  final int flex;
-  const _Fact({required this.value, required this.label, this.flex = 1});
+  const _Fact({required this.value, required this.label});
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      flex: flex,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

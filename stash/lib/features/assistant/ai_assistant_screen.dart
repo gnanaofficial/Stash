@@ -5,6 +5,7 @@ import 'package:hive/hive.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/models/collection.dart';
 import '../../core/models/resource.dart';
+import '../../core/providers/admin_provider.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/services/ai_assistant_service.dart';
 import '../../core/services/link_intake.dart';
@@ -124,7 +125,9 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       attachedResources: local.matchingResources,
       proposal: local.proposal,
     );
-    if (local.understood || !SupabaseService.instance.isAuthenticated) {
+    if (local.understood ||
+        !ref.read(appConfigProvider).smartAnswers ||
+        !SupabaseService.instance.isAuthenticated) {
       return offlineReply;
     }
     if (_app.get('aiAllowed') != true) {
@@ -137,7 +140,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           description: 'Ask the AI instead?',
           details: 'Your question and the titles, tags and notes of related '
               'items are sent to Groq, an AI company, to write the answer. '
-              'You can turn this off in Settings.',
+              'You can turn this off in your profile.',
           actionType: 'allow_ai',
           targetResourceIds: const [],
           parameters: {'query': query},
@@ -295,6 +298,8 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   Widget build(BuildContext context) {
     final side = AppLayout.side(context, max: AppLayout.maxReading);
     final started = _messages.isNotEmpty;
+    // Sits above the floating nav, which hides while typing.
+    final typing = View.of(context).viewInsets.bottom > 0;
     // Older messages show live items, so rebuild when either changes.
     ref
       ..watch(resourcesProvider)
@@ -305,8 +310,8 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
         child: Column(
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(side, 12, side, 12),
-              child: const PageBar(title: 'Assistant'),
+              padding: EdgeInsets.fromLTRB(side, 12, side, 16),
+              child: const ScreenTitle(title: 'Assistant').entrance(context),
             ),
             Expanded(
               child: started
@@ -321,9 +326,10 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                               label: _checkingLinks
                                   ? 'Checking the link'
                                   : 'Searching your vault')
-                          : _buildMessage(_messages[i]),
+                          : _buildMessage(_messages[i])
+                              .entrance(context, replay: _messages[i]),
                     )
-                  : _buildIntro(side),
+                  : _buildIntro(side).entrance(context, index: 1),
             ),
             if (started)
               ChipRow(
@@ -338,7 +344,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                 ],
               ),
             Padding(
-              padding: EdgeInsets.fromLTRB(side, 12, side, 12),
+              padding: EdgeInsets.fromLTRB(side, 12, side, typing ? 12 : 92),
               child: Row(
                 children: [
                   Expanded(
@@ -354,14 +360,14 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                   RoundIconButton(
                     icon: CupertinoIcons.arrow_up,
                     label: 'Send',
-                    size: 52,
+                    size: 54,
                     background: AppColors.ink,
                     foreground: Colors.white,
                     onTap: _sendMessage,
                   ),
                 ],
               ),
-            ),
+            ).entrance(context, index: 3),
           ],
         ),
       ),
@@ -373,6 +379,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       padding: EdgeInsets.symmetric(horizontal: side),
       child: Container(
         width: double.infinity,
+        clipBehavior: Clip.antiAlias, // cards fall from above the panel
         decoration: BoxDecoration(
           color: AppColors.lime,
           borderRadius: BorderRadius.circular(AppRadius.panel),
@@ -387,9 +394,15 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (box.maxHeight > 600) ...[
-                      const Center(child: StashArt()),
-                      const SizedBox(height: 40),
+                    // Shrinks on shorter phones rather than disappearing.
+                    if (box.maxHeight > 420) ...[
+                      Center(
+                        child: SizedBox(
+                          height: (box.maxHeight - 330).clamp(110, 236),
+                          child: const FittedBox(child: StashArt()),
+                        ),
+                      ),
+                      const SizedBox(height: 28),
                     ],
                     Text('Send a link,\nor just ask.', style: AppText.display),
                     const SizedBox(height: 12),

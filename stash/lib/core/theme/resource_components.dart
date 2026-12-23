@@ -204,14 +204,11 @@ class ResourceCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(
-                resource.title.isNotEmpty ? resource.title : resource.url,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: AppText.bodyStrong,
-              ),
+            Text(
+              resource.title.isNotEmpty ? resource.title : resource.url,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.bodyStrong,
             ),
           ],
         ),

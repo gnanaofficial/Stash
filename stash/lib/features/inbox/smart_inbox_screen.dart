@@ -54,7 +54,7 @@ class _SmartInboxScreenState extends ConsumerState<SmartInboxScreen> {
                           context, (_) => const AddResourceSheet()),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
                   SegmentedSwitch(
                     labels: ['All $waiting', 'Needs review', 'Not checked'],
                     selected: filters.indexOf(_selectedFilter),
@@ -99,7 +99,8 @@ class _SmartInboxScreenState extends ConsumerState<SmartInboxScreen> {
                               ),
                           ],
                           trailing: ItemMenuButton(item: item),
-                        );
+                        ).entrance(context,
+                            index: i, replay: (_selectedFilter, item.id));
                       },
                     ),
             ),

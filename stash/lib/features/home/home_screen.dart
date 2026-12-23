@@ -2,21 +2,27 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive/hive.dart';
+import '../../core/models/resource.dart';
+import '../../core/providers/admin_provider.dart';
 import '../../core/providers/app_providers.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
+import '../../core/theme/resource_components.dart';
 import '../add/add_resource_sheet.dart';
+import '../add/item_actions.dart';
 import '../assistant/ai_assistant_screen.dart';
 import '../collection/collection_screen.dart';
 import '../explore/explore_screen.dart';
 import '../inbox/smart_inbox_screen.dart';
 import '../location/location_feed_screen.dart';
 import '../search/search_screen.dart';
-import '../settings/settings_screen.dart';
-import 'widgets/collection_card.dart';
+import 'vault_tab.dart';
+import '../profile/profile_screen.dart';
 import 'widgets/collection_sheet.dart';
 import 'widgets/floating_nav.dart';
-import 'widgets/recent_row.dart';
+import 'widgets/wallet_card.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -33,11 +39,36 @@ class _HomeScreenState extends State<HomeScreen> {
   final _opened = {0};
 
   static const _items = [
+    NavItem(CupertinoIcons.house_fill, 'Home'),
+    NavItem(CupertinoIcons.chat_bubble_text_fill, 'Assistant'),
     NavItem(CupertinoIcons.square_stack_3d_up_fill, 'Vault'),
-    NavItem(CupertinoIcons.search, 'Search'),
     NavItem(CupertinoIcons.location_fill, 'Nearby'),
     NavItem(CupertinoIcons.map_fill, 'Explore'),
   ];
+
+  void _show(int tab) => setState(() {
+        _opened.add(tab);
+        _selectedTab = tab;
+      });
+
+  DateTime? _askedToLeave;
+
+  /// Back order: any tab, then Home, then a second press leaves the app.
+  void _back() {
+    if (_selectedTab != 0) {
+      _show(0);
+      return;
+    }
+    final now = DateTime.now();
+    final asked = _askedToLeave;
+    if (asked != null && now.difference(asked) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _askedToLeave = now;
+    showNotice('Press back again to leave Stash',
+        duration: const Duration(seconds: 2));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,60 +79,390 @@ class _HomeScreenState extends State<HomeScreen> {
         statusBarColor: Colors.transparent,
         systemNavigationBarColor: Colors.transparent,
       ),
-      child: Scaffold(
-        body: Stack(
-          children: [
-            Positioned.fill(
-              child: IndexedStack(
-                index: _selectedTab,
-                children: [
-                  for (final (i, tab) in const [
-                    _HomeTab(),
-                    SearchScreen(),
-                    LocationFeedScreen(),
-                    ExploreScreen(),
-                  ].indexed)
-                    _opened.contains(i) ? tab : const SizedBox.shrink(),
-                ],
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _back();
+        },
+        child: Scaffold(
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: IndexedStack(
+                  index: _selectedTab,
+                  children: [
+                    for (final (i, tab) in const [
+                      _HomeTab(),
+                      AiAssistantScreen(),
+                      VaultTab(),
+                      LocationFeedScreen(),
+                      ExploreScreen(),
+                    ].indexed)
+                      // Animations on hidden tabs rest instead of using battery.
+                      TickerMode(
+                        enabled: i == _selectedTab,
+                        // Only the open tab may lend pictures to page changes.
+                        child: HeroMode(
+                          enabled: i == _selectedTab,
+                          child: TabReveal(
+                            active: i == _selectedTab,
+                            child: _opened.contains(i)
+                                ? tab
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            // Content fades out underneath the nav instead of colliding with it.
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 112 + inset,
-              child: const IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0x00F0F1ED), AppColors.canvas],
-                      stops: [0, 0.75],
+              // Content fades out underneath the nav instead of colliding with it.
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 112 + inset,
+                child: const IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x00F0F1ED), AppColors.canvas],
+                        stops: [0, 0.75],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            if (!keyboardOpen)
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 16 + inset,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: FloatingNav(
-                    items: _items,
-                    searchIndex: 1,
-                    selected: _selectedTab,
-                    onSelected: (i) => setState(() {
-                      _opened.add(i);
-                      _selectedTab = i;
-                    }),
+              if (!keyboardOpen)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: 16 + inset,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: FloatingNav(
+                      items: _items,
+                      roundIndex: 1,
+                      selected: _selectedTab,
+                      onSelected: _show,
+                    ),
                   ),
                 ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeTab extends ConsumerWidget {
+  const _HomeTab();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final resources = ref.watch(resourcesProvider);
+    int countIn(String id) =>
+        resources.where((r) => r.collectionIds.contains(id)).length;
+    // Fullest first, so the cards people use are the ones they see.
+    final collections = [...ref.watch(collectionsProvider)]
+      ..sort((a, b) => countIn(b.id).compareTo(countIn(a.id)));
+    final side = AppLayout.side(context);
+    void open(Widget screen) =>
+        Navigator.push(context, CupertinoPageRoute(builder: (_) => screen));
+
+    return SafeArea(
+      bottom: false,
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(side, 12, side, 0),
+            sliver: SliverList.list(
+              children: [
+                _Greeting(
+                  triage: resources
+                      .where((r) => r.processingState != 'organized')
+                      .length,
+                  open: open,
+                ).entrance(context),
+                const SizedBox(height: 16),
+                VaultSearchBar(onTap: () => open(const SearchScreen()))
+                    .entrance(context, index: 1),
+                const SizedBox(height: 12),
+                const _Announcement(),
+                _VaultCard(resources: resources).entrance(context, index: 2),
+                const SizedBox(height: 20),
+                SectionTitle(
+                  title: 'Your collections',
+                  trailing: _TextLink(
+                    label: 'New',
+                    icon: CupertinoIcons.add,
+                    onTap: () =>
+                        showAppSheet(context, (_) => const CollectionSheet()),
+                  ),
+                ).entrance(context, index: 3),
+                const SizedBox(height: 4),
+              ],
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: WalletCard.heightFor(context),
+              child: ListView.separated(
+                padding: EdgeInsets.symmetric(horizontal: side),
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                itemCount: collections.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (context, i) => SizedBox(
+                  width: WalletCard.width,
+                  child: WalletCard(
+                    collection: collections[i],
+                    resources: resources
+                        .where(
+                            (r) => r.collectionIds.contains(collections[i].id))
+                        .toList(),
+                    onTap: () =>
+                        open(CollectionScreen(collection: collections[i])),
+                  ),
+                ).entrance(context, index: 4 + i),
               ),
+            ),
+          ),
+          if (resources.isNotEmpty)
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(side, 24, side, 0),
+              sliver: SliverToBoxAdapter(
+                child: _RecentCard(
+                  items: resources.take(5).toList(),
+                  onSeeAll: () => open(const SearchScreen(typing: false)),
+                ).entrance(context, index: 6),
+              ),
+            ),
+          const SliverToBoxAdapter(
+              child: SizedBox(height: AppLayout.navClearance)),
+        ],
+      ),
+    );
+  }
+}
+
+String greetingAt(int hour) => switch (hour) {
+      >= 5 && < 12 => 'Good morning',
+      >= 12 && < 17 => 'Good afternoon',
+      _ => 'Good evening',
+    };
+
+String savedAgo(DateTime saved, DateTime now) {
+  final days = DateTime(now.year, now.month, now.day)
+      .difference(DateTime(saved.year, saved.month, saved.day))
+      .inDays;
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return switch (days) {
+    <= 0 => 'Today',
+    1 => 'Yesterday',
+    < 7 => '$days days ago',
+    _ => '${saved.day} ${months[saved.month - 1]}',
+  };
+}
+
+class _Greeting extends StatelessWidget {
+  final int triage;
+  final void Function(Widget) open;
+  const _Greeting({required this.triage, required this.open});
+
+  @override
+  Widget build(BuildContext context) {
+    final name = SupabaseService.instance.displayName;
+    final hello = greetingAt(DateTime.now().hour);
+    // As tall as the titles on the other tabs, so nothing jumps between them.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    name == null ? hello : '$hello, $name',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.heading,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  triage == 0
+                      ? 'Everything is sorted'
+                      : '$triage ${triage == 1 ? 'link needs' : 'links need'} a look',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.label,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          RoundIconButton(
+            icon: CupertinoIcons.bell,
+            label: 'Inbox',
+            badge: triage,
+            onTap: () => open(const SmartInboxScreen()),
+          ),
+          const SizedBox(width: 8),
+          RoundIconButton(
+            icon: CupertinoIcons.person,
+            label: 'Profile',
+            onTap: () => open(const ProfileScreen()),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A message from the admins, until this person closes it.
+class _Announcement extends ConsumerStatefulWidget {
+  const _Announcement();
+
+  @override
+  ConsumerState<_Announcement> createState() => _AnnouncementState();
+}
+
+class _AnnouncementState extends ConsumerState<_Announcement> {
+  @override
+  Widget build(BuildContext context) {
+    final text = ref.watch(appConfigProvider.select((c) => c.announcement));
+    final app = Hive.box<dynamic>('app');
+    final show = text.isNotEmpty && app.get('closedAnnouncement') != text;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: !show
+          ? const SizedBox(width: double.infinity)
+          : Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.fromLTRB(18, 8, 6, 8),
+              decoration: BoxDecoration(
+                color: AppColors.ink,
+                borderRadius: BorderRadius.circular(AppRadius.card),
+              ),
+              child: Row(
+                children: [
+                  const Icon(CupertinoIcons.speaker_2_fill,
+                      size: 18, color: AppColors.lime),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(text,
+                        style: AppText.body.copyWith(color: Colors.white)),
+                  ),
+                  RoundIconButton(
+                    icon: CupertinoIcons.xmark,
+                    label: 'Close announcement',
+                    background: Colors.transparent,
+                    foreground: Colors.white,
+                    onTap: () async {
+                      await app.put('closedAnnouncement', text);
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ],
+              ),
+            ),
+    ).entrance(context, index: 2);
+  }
+}
+
+/// The big number, how it grew this week, and the one main action.
+class _VaultCard extends StatelessWidget {
+  final List<ResourceModel> resources;
+  const _VaultCard({required this.resources});
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final weekAgo = now.subtract(const Duration(days: 7));
+    final fresh = resources.where((r) => r.createdAt.isAfter(weekAgo)).length;
+    final still = MediaQuery.disableAnimationsOf(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      child: ColoredBox(
+        color: AppColors.lime,
+        child: Stack(
+          children: [
+            const Positioned.fill(child: WovenWord(word: 'Stash')),
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Saved in your vault',
+                      style: AppText.label.copyWith(
+                          color: AppColors.ink.withValues(alpha: 0.75))),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TweenAnimationBuilder<double>(
+                          tween:
+                              Tween(begin: 0, end: resources.length.toDouble()),
+                          duration: still
+                              ? Duration.zero
+                              : const Duration(milliseconds: 700),
+                          curve: Curves.easeOutCubic,
+                          builder: (_, value, __) => FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '${value.round()}',
+                              maxLines: 1,
+                              semanticsLabel: '${resources.length} saved',
+                              style: AppText.display.copyWith(fontSize: 56),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (fresh > 0) ...[
+                        const SizedBox(width: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                          ),
+                          child: Text(
+                            '+$fresh this week',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.bodyStrong.copyWith(fontSize: 14),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: AppButton(
+                      label: 'Save a link',
+                      icon: CupertinoIcons.add,
+                      onTap: () => showAppSheet(
+                          context, (_) => const AddResourceSheet()),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -109,233 +470,63 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class _HomeTab extends ConsumerStatefulWidget {
-  const _HomeTab();
-
-  @override
-  ConsumerState<_HomeTab> createState() => _HomeTabState();
-}
-
-class _HomeTabState extends ConsumerState<_HomeTab> {
-  final _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
+class _RecentCard extends StatelessWidget {
+  final List<ResourceModel> items;
+  final VoidCallback onSeeAll;
+  const _RecentCard({required this.items, required this.onSeeAll});
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        _buildContent(context),
-        // Once the green header is gone, keeps text from sliding under the
-        // clock.
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          height: MediaQuery.paddingOf(context).top,
-          child: ListenableBuilder(
-            listenable: _scroll,
-            builder: (_, __) => ColoredBox(
-              color: _scroll.hasClients && _scroll.offset > 240
-                  ? AppColors.canvas
-                  : AppColors.lime,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildContent(BuildContext context) {
-    final collections = ref.watch(collectionsProvider);
-    final resources = ref.watch(resourcesProvider);
-    final recent = ref.read(resourcesProvider.notifier).recent;
-    final side = AppLayout.side(context);
-
-    return CustomScrollView(
-      controller: _scroll,
-      physics: const BouncingScrollPhysics(),
-      slivers: [
-        SliverToBoxAdapter(
-          child: _VaultHero(
-            saved: resources.length,
-            collections: collections.length,
-            triage:
-                resources.where((r) => r.processingState != 'organized').length,
-          ),
-        ),
-        if (recent.isNotEmpty) ...[
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(side, 32, side, 14),
-            sliver: const SliverToBoxAdapter(
-              child: SectionTitle(title: 'Recently added'),
-            ),
-          ),
-          SliverToBoxAdapter(child: RecentItemsRow(resources: recent)),
-        ],
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(side, 32, side, 8),
-          sliver: const SliverToBoxAdapter(
-            child: SectionTitle(title: 'Collections'),
-          ),
-        ),
-        if (collections.isEmpty)
-          const SliverToBoxAdapter(
-            child: EmptyState(
-              icon: CupertinoIcons.folder,
-              title: 'No collections yet',
-              message: 'Create one to start sorting what you save.',
-            ),
-          )
-        else
-          SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: side),
-            sliver: SliverGrid(
-              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 250,
-                mainAxisSpacing: 14,
-                crossAxisSpacing: 14,
-                mainAxisExtent: CollectionCard.heightFor(context),
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, i) {
-                  final col = collections[i];
-                  return CollectionCard(
-                    collection: col,
-                    resources: resources
-                        .where((r) => r.collectionIds.contains(col.id))
-                        .toList(),
-                    onTap: () => Navigator.push(
-                      context,
-                      CupertinoPageRoute(
-                        builder: (_) => CollectionScreen(collection: col),
-                      ),
-                    ),
-                  ).entrance(context, index: i);
-                },
-                childCount: collections.length,
-              ),
-            ),
-          ),
-        const SliverToBoxAdapter(
-            child: SizedBox(height: AppLayout.navClearance)),
-      ],
-    );
-  }
-}
-
-class _VaultHero extends StatelessWidget {
-  final int saved;
-  final int collections;
-  final int triage;
-
-  const _VaultHero({
-    required this.saved,
-    required this.collections,
-    required this.triage,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final side = AppLayout.side(context);
-    void open(Widget screen) =>
-        Navigator.push(context, CupertinoPageRoute(builder: (_) => screen));
-
+    final now = DateTime.now();
     return Container(
-      padding: EdgeInsets.fromLTRB(
-        side,
-        MediaQuery.paddingOf(context).top + 12,
-        side,
-        20,
-      ),
-      decoration: const BoxDecoration(
-        color: AppColors.lime,
-        borderRadius:
-            BorderRadius.vertical(bottom: Radius.circular(AppRadius.panel)),
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 10),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child:
-                    Text('Stash', style: AppText.title.copyWith(fontSize: 24)),
-              ),
-              RoundIconButton(
-                icon: CupertinoIcons.chat_bubble_text,
-                label: 'Assistant',
-                background: const Color(0x73FFFFFF),
-                onTap: () => open(const AiAssistantScreen()),
-              ),
-              const SizedBox(width: 8),
-              RoundIconButton(
-                icon: CupertinoIcons.tray,
-                label: 'Inbox',
-                badge: triage,
-                background: const Color(0x73FFFFFF),
-                onTap: () => open(const SmartInboxScreen()),
-              ),
-              const SizedBox(width: 8),
-              RoundIconButton(
-                icon: CupertinoIcons.gear,
-                label: 'Settings',
-                background: const Color(0x73FFFFFF),
-                onTap: () => open(const SettingsScreen()),
-              ),
-            ],
+          SectionTitle(
+            title: 'Recently saved',
+            trailing: _TextLink(label: 'See all', onTap: onSeeAll),
           ),
-          const SizedBox(height: 44),
-          Semantics(
-            header: true,
-            child: Text.rich(
-              TextSpan(
-                text: saved == 0 ? 'Nothing saved\n' : '$saved saved\n',
-                children: [
-                  TextSpan(
-                    text: saved == 0
-                        ? 'just yet'
-                        : 'in $collections ${collections == 1 ? 'collection' : 'collections'}',
-                    style:
-                        TextStyle(color: AppColors.ink.withValues(alpha: 0.6)),
-                  ),
-                ],
-              ),
-              style: AppText.display,
+          for (final r in items)
+            ResourceTile(
+              resource: r,
+              subtitle:
+                  '${sourceLabel(r.source)}  \u00b7  ${savedAgo(r.createdAt, now)}',
+              trailing: ItemMenuButton(item: r),
             ),
-          ),
-          const SizedBox(height: 28),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Row(
-              children: [
-                Expanded(
-                  child: AppButton(
-                    label: 'Save item',
-                    icon: CupertinoIcons.add,
-                    onTap: () =>
-                        showAppSheet(context, (_) => const AddResourceSheet()),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: AppButton(
-                    label: 'New collection',
-                    icon: CupertinoIcons.folder_badge_plus,
-                    style: AppButtonStyle.translucent,
-                    onTap: () =>
-                        showAppSheet(context, (_) => const CollectionSheet()),
-                  ),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
   }
+}
+
+class _TextLink extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final VoidCallback onTap;
+  const _TextLink({required this.label, this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+        onTap: onTap,
+        radius: AppRadius.pill,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          // Flush right, so the words end on the page edge.
+          padding: const EdgeInsets.only(left: 12),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 15, color: AppColors.ink),
+                const SizedBox(width: 5),
+              ],
+              Text(label, style: AppText.bodyStrong.copyWith(fontSize: 14)),
+            ],
+          ),
+        ),
+      );
 }

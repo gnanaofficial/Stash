@@ -11,13 +11,25 @@ class PlacesNotifier extends Notifier<List<PlaceModel>> {
 
   @override
   List<PlaceModel> build() {
-    final box = _box;
-    if (box.isEmpty) {
-      for (final place in defaultCuratedPlaces) {
-        box.put(place.id, place);
+    // Earlier versions filled this with four sample places that had made-up
+    // ratings. Drop the ones the user never touched.
+    for (final sample in defaultCuratedPlaces) {
+      final mine = _box.get(sample.id);
+      if (mine != null &&
+          mine.isSaved == sample.isSaved &&
+          !mine.isVisited &&
+          mine.linkedResourceIds.isEmpty) {
+        _box.delete(sample.id);
       }
     }
-    return box.values.toList();
+    return _box.values.toList();
+  }
+
+  /// Keeps a place found in Explore, so it can be saved, visited and linked.
+  void remember(PlaceModel place) {
+    if (_box.containsKey(place.id)) return;
+    _box.put(place.id, place);
+    _reload();
   }
 
   void _reload() => state = _box.values.toList();
@@ -65,13 +77,12 @@ class PlacesNotifier extends Notifier<List<PlaceModel>> {
     _reload();
   }
 
-  List<PlaceModel> get saved =>
-      state.where((p) => p.isSaved).toList();
+  List<PlaceModel> get saved => state.where((p) => p.isSaved).toList();
 
   List<PlaceModel> forCity(String city) =>
       state.where((p) => p.city.toLowerCase() == city.toLowerCase()).toList();
 
-  List<PlaceModel> forCategory(String category) =>
-      state.where((p) => p.category.toLowerCase() == category.toLowerCase()).toList();
+  List<PlaceModel> forCategory(String category) => state
+      .where((p) => p.category.toLowerCase() == category.toLowerCase())
+      .toList();
 }
-

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/models/resource.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/components.dart';
 import '../../../core/theme/resource_components.dart';
 import '../../add/item_actions.dart';
 
@@ -22,7 +23,7 @@ class RecentItemsRow extends StatelessWidget {
         itemBuilder: (_, i) => ResourceCard(
           resource: resources[i],
           onLongPress: () => showItemActions(context, resources[i]),
-        ),
+        ).entrance(context, index: 6 + i),
       ),
     );
   }

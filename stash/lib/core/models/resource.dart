@@ -109,7 +109,8 @@ class ResourceModel extends HiveObject {
   static ResourceType detectType(String url) {
     final lower = url.toLowerCase();
     // Also /name/reel/..., /p/... and the /share/... links the app copies.
-    if (RegExp(r'instagram\.com/([^?#]+/)?(reels?|p|tv|share)/').hasMatch(lower)) {
+    if (RegExp(r'instagram\.com/([^?#]+/)?(reels?|p|tv|share)/')
+        .hasMatch(lower)) {
       return ResourceType.reel;
     }
     if (lower.contains('youtube.com/shorts')) return ResourceType.reel;

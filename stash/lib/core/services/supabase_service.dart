@@ -18,6 +18,9 @@ bool isSecretKey(String key) {
   }
 }
 
+/// Links that belong to the app itself.
+const authLinkPrefix = 'com.stash.stash://';
+
 class AssistantUnavailable implements Exception {
   /// Short code from the server, such as `ai_busy` or `daily_limit`.
   final String code;
@@ -40,6 +43,14 @@ class SupabaseService {
   User? get currentUser => client?.auth.currentUser;
   bool get isAuthenticated => currentUser != null;
 
+  /// The chosen username, else the start of the email. Null for guests.
+  String? get displayName {
+    final user = currentUser;
+    if (user == null) return null;
+    final chosen = '${user.userMetadata?['username'] ?? ''}'.trim();
+    return chosen.isNotEmpty ? chosen : (user.email ?? '').split('@').first;
+  }
+
   Future<void> initialize() async {
     if (_url.isEmpty || _key.isEmpty) {
       debugPrint('[Supabase] No keys in this build, working offline only.');
@@ -58,8 +69,12 @@ class SupabaseService {
     }
   }
 
-  /// True when signed in, false when the email has to be confirmed first.
-  Future<bool> signUp({
+  /// Emailed links open the app here. Must also be listed in Supabase under
+  /// Authentication > URL Configuration > Redirect URLs.
+  static const _returnTo = '${authLinkPrefix}login-callback';
+
+  /// Creates the account and signs in to it.
+  Future<void> signUp({
     required String email,
     required String password,
     String? username,
@@ -73,8 +88,26 @@ class SupabaseService {
             : username
       },
     );
-    return response.session != null;
+    // Supabase does not say outright that an address is taken; it answers
+    // with a user that has no way to sign in.
+    if (response.session == null &&
+        (response.user?.identities?.isEmpty ?? false)) {
+      throw const AuthException('Already registered',
+          code: 'user_already_exists');
+    }
+    if (response.session == null) {
+      await signIn(email: email, password: password);
+    }
   }
+
+  Future<void> sendPasswordReset(String email) =>
+      client!.auth.resetPasswordForEmail(email, redirectTo: _returnTo);
+
+  Future<void> setPassword(String password) =>
+      client!.auth.updateUser(UserAttributes(password: password));
+
+  Future<void> setName(String name) =>
+      client!.auth.updateUser(UserAttributes(data: {'username': name}));
 
   Future<void> signIn({required String email, required String password}) async {
     await client!.auth.signInWithPassword(email: email, password: password);
@@ -101,4 +134,34 @@ class SupabaseService {
       throw const AssistantUnavailable('no_connection');
     }
   }
+}
+
+/// What to tell the user when signing up or in fails.
+String authMessage(AuthException e) {
+  if (e is AuthRetryableFetchException) {
+    return 'Could not reach the server. Check your internet and try again.';
+  }
+  final text = e.message.toLowerCase();
+  return switch (e.code) {
+    'user_already_exists' ||
+    'email_exists' =>
+      'That email already has an account. Sign in instead.',
+    'invalid_credentials' => 'Wrong email or password.',
+    'email_not_confirmed' =>
+      'Your account is made, but signing in is not open yet. Try again later.',
+    'weak_password' => 'Use a longer password with letters and numbers.',
+    'same_password' => 'That is already your password. Choose a new one.',
+    'email_address_invalid' ||
+    'validation_failed' =>
+      'That email address does not look right.',
+    'email_address_not_authorized' =>
+      'Stash cannot send email to that address yet. Please contact support.',
+    'over_email_send_rate_limit' =>
+      'Too many emails were sent just now. Try again in an hour.',
+    'over_request_rate_limit' => 'Too many tries. Wait a few minutes.',
+    'signup_disabled' => 'New accounts are closed right now.',
+    _ when text.contains('sending') && text.contains('email') =>
+      'The confirmation email could not be sent. Please try again later.',
+    _ => e.message,
+  };
 }

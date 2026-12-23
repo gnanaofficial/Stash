@@ -157,8 +157,8 @@ class _LocationFeedScreenState extends ConsumerState<LocationFeedScreen> {
                       '${spots.length} ${spots.length == 1 ? 'place' : 'places'}',
                       style: AppText.label,
                     ),
-                  ),
-                  const SizedBox(height: 12),
+                  ).entrance(context),
+                  const SizedBox(height: 16),
                   AppField(
                     controller: _searchController,
                     placeholder: 'City, area or name',
@@ -168,7 +168,7 @@ class _LocationFeedScreenState extends ConsumerState<LocationFeedScreen> {
                       _query = v;
                       _selected = null;
                     }),
-                  ),
+                  ).entrance(context, index: 1),
                 ],
               ),
             ),
@@ -180,7 +180,7 @@ class _LocationFeedScreenState extends ConsumerState<LocationFeedScreen> {
                   height: (box.maxHeight * 0.4).clamp(180, 420),
                   child: _buildMap(spots),
                 ),
-              ),
+              ).entrance(context, index: 2),
             Expanded(child: _buildList(listed, side)),
           ],
         ),
@@ -353,7 +353,7 @@ class _LocationFeedScreenState extends ConsumerState<LocationFeedScreen> {
                 ),
             ],
           ),
-        );
+        ).entrance(context, index: 4 + i);
       },
     );
   }

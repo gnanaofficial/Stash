@@ -125,7 +125,7 @@ class CollectionScreen extends ConsumerWidget {
               sliver: SliverList.separated(
                 itemCount: resources.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (_, i) {
+                itemBuilder: (context, i) {
                   final r = resources[i];
                   return ResourceTile(
                     resource: r,
@@ -142,7 +142,7 @@ class CollectionScreen extends ConsumerWidget {
                         ),
                     ],
                     trailing: ItemMenuButton(item: r),
-                  );
+                  ).entrance(context, index: i + 2, replay: r.id);
                 },
               ),
             ),
