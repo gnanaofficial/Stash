@@ -32,13 +32,14 @@ class PlaceModelAdapter extends TypeAdapter<PlaceModel> {
       isSaved: fields[11] as bool? ?? false,
       isVisited: fields[12] as bool? ?? false,
       notes: fields[13] as String? ?? '',
+      fromPost: fields[14] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, PlaceModel obj) {
     writer
-      ..writeByte(14)
+      ..writeByte(15)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -66,7 +67,9 @@ class PlaceModelAdapter extends TypeAdapter<PlaceModel> {
       ..writeByte(12)
       ..write(obj.isVisited)
       ..writeByte(13)
-      ..write(obj.notes);
+      ..write(obj.notes)
+      ..writeByte(14)
+      ..write(obj.fromPost);
   }
 
   @override

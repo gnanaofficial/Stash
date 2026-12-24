@@ -6,6 +6,7 @@ import 'package:hive/hive.dart';
 import '../models/place.dart';
 import '../services/city_places.dart';
 import '../services/location_service.dart';
+import '../services/place_finder.dart';
 
 class ExploreState {
   final City? city;
@@ -32,13 +33,76 @@ final locateProvider = Provider<Locate>((_) => () async {
       final at = await currentPosition();
       return at == null ? null : (at.latitude, at.longitude);
     });
+
+/// Where a city or region is, by name.
+final findCityProvider = Provider((ref) => (String name) async {
+      final known =
+          popularCities.where((c) => c.name == cityName(name)).firstOrNull;
+      if (known != null) return known;
+      try {
+        final at = await ref.read(geocoderProvider)(cityName(name));
+        if (at != null) return City(cityName(name), '', at.$1, at.$2);
+      } catch (_) {} // no address service on this phone: ask online instead
+      return (await ref.read(cityPlacesProvider).search(name)).firstOrNull;
+    });
 final exploreProvider =
     NotifierProvider<ExploreNotifier, ExploreState>(ExploreNotifier.new);
 
-class ExploreNotifier extends Notifier<ExploreState> {
+final cityStoreProvider = Provider(CityStore.new);
+
+/// Places of the cities looked at last, kept on the phone for a week.
+class CityStore {
+  final Ref _ref;
+  CityStore(this._ref);
+
   static const _fresh = Duration(days: 7);
   static const _keep = 8;
+  Box<dynamic> get _app => Hive.box<dynamic>('app');
 
+  // 3: earlier lists could miss whole kinds after a busy moment.
+  String _key(City city) => 'explore/3/${city.latitude.toStringAsFixed(2)},'
+      '${city.longitude.toStringAsFixed(2)}';
+
+  (List<PlaceModel>, {bool fresh}) kept(City city) {
+    final cached = _app.get(_key(city));
+    if (cached is! Map) return (const [], fresh: false);
+    final places = [
+      for (final p in jsonDecode(cached['places'] as String) as List)
+        placeFromJson(p as Map),
+    ];
+    final age = DateTime.now().difference(cached['at'] as DateTime);
+    return (places, fresh: age < _fresh && places.isNotEmpty);
+  }
+
+  Future<List<PlaceModel>> load(City city) async {
+    var complete = true;
+    final places = await _ref
+        .read(cityPlacesProvider)
+        .load(city, onGap: () => complete = false);
+    if (places.isNotEmpty && complete) await _remember(_key(city), places);
+    return places;
+  }
+
+  /// Just the sights, which come quickly and reliably from Wikipedia.
+  Future<List<PlaceModel>> sights(City city) async {
+    final (places, :fresh) = kept(city);
+    if (fresh) return places;
+    return _ref.read(cityPlacesProvider).load(city, sights: true);
+  }
+
+  Future<void> _remember(String key, List<PlaceModel> places) async {
+    await _app.put(key, {
+      'at': DateTime.now(),
+      'places': jsonEncode([for (final p in places) placeToJson(p)]),
+    });
+    final all = _app.keys.where((k) => '$k'.startsWith('explore/')).toList()
+      ..sort((a, b) => ((_app.get(b) as Map)['at'] as DateTime)
+          .compareTo((_app.get(a) as Map)['at'] as DateTime));
+    await _app.deleteAll(all.skip(_keep).toList());
+  }
+}
+
+class ExploreNotifier extends Notifier<ExploreState> {
   Box<dynamic> get _app => Hive.box<dynamic>('app');
   CityPlaces get _source => ref.read(cityPlacesProvider);
   int _request = 0;
@@ -98,28 +162,16 @@ class ExploreNotifier extends Notifier<ExploreState> {
   Future<void> choose(City city, {bool force = false}) async {
     final request = ++_request;
     await _app.put('exploreCity', city.toJson());
-    final key = 'explore/2/${city.latitude.toStringAsFixed(2)},'
-        '${city.longitude.toStringAsFixed(2)}';
-    final cached = _app.get(key);
-    var places = const <PlaceModel>[];
-    if (cached is Map) {
-      places = [
-        for (final p in jsonDecode(cached['places'] as String) as List)
-          placeFromJson(p as Map),
-      ];
-      final age = DateTime.now().difference(cached['at'] as DateTime);
-      if (!force && age < _fresh && places.isNotEmpty) {
-        if (request == _request) {
-          state = ExploreState(city: city, places: places);
-        }
-        return;
-      }
-    }
+    final store = ref.read(cityStoreProvider);
+    final (places, :fresh) = store.kept(city);
     if (request != _request) return;
+    if (!force && fresh) {
+      state = ExploreState(city: city, places: places);
+      return;
+    }
     state = ExploreState(city: city, places: places, loading: true);
     try {
-      final loaded = await _source.load(city);
-      if (loaded.isNotEmpty) await _remember(key, loaded);
+      final loaded = await store.load(city);
       if (request != _request) return;
       state = ExploreState(city: city, places: loaded);
     } catch (e) {
@@ -128,16 +180,5 @@ class ExploreNotifier extends Notifier<ExploreState> {
       // Old places are better than none.
       state = ExploreState(city: city, places: places, failed: places.isEmpty);
     }
-  }
-
-  Future<void> _remember(String key, List<PlaceModel> places) async {
-    await _app.put(key, {
-      'at': DateTime.now(),
-      'places': jsonEncode([for (final p in places) placeToJson(p)]),
-    });
-    final all = _app.keys.where((k) => '$k'.startsWith('explore/')).toList()
-      ..sort((a, b) => ((_app.get(b) as Map)['at'] as DateTime)
-          .compareTo((_app.get(a) as Map)['at'] as DateTime));
-    await _app.deleteAll(all.skip(_keep).toList());
   }
 }

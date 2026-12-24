@@ -2,14 +2,23 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/models/collection.dart';
 import '../../core/models/resource.dart';
 import '../../core/providers/admin_provider.dart';
 import '../../core/providers/app_providers.dart';
+import '../../core/providers/explore_provider.dart';
+import '../../core/providers/places_provider.dart';
 import '../../core/services/ai_assistant_service.dart';
+import '../../core/services/city_places.dart';
+import '../../core/services/day_plan.dart';
+import '../../core/services/haptics.dart';
 import '../../core/services/link_intake.dart';
 import '../../core/services/link_parser.dart';
+import '../../core/services/map_spots.dart';
+import '../../core/services/place_finder.dart';
+import '../../core/services/reel_places.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/sync_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -17,12 +26,15 @@ import '../../core/theme/components.dart';
 import '../../core/theme/resource_components.dart';
 import '../../core/theme/stash_art.dart';
 import '../add/item_actions.dart';
+import '../explore/post_places_sheet.dart';
+import 'plan_card.dart';
 
 class ChatMessage {
   final String text;
   final bool isUser;
   final List<ResourceModel> attachedResources;
   final AiActionProposal? proposal;
+  final DayPlan? plan;
   final DateTime timestamp;
 
   ChatMessage({
@@ -30,6 +42,7 @@ class ChatMessage {
     required this.isUser,
     this.attachedResources = const [],
     this.proposal,
+    this.plan,
     DateTime? timestamp,
   }) : timestamp = timestamp ?? DateTime.now();
 }
@@ -38,7 +51,9 @@ class ChatMessage {
 final chatHistoryProvider = Provider((_) => <ChatMessage>[]);
 
 class AiAssistantScreen extends ConsumerStatefulWidget {
-  const AiAssistantScreen({super.key});
+  /// Space kept free under the text box.
+  final double below;
+  const AiAssistantScreen({super.key, this.below = 12});
 
   @override
   ConsumerState<AiAssistantScreen> createState() => _AiAssistantScreenState();
@@ -50,6 +65,13 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   List<ChatMessage> get _messages => ref.read(chatHistoryProvider);
   bool _isThinking = false;
   bool _checkingLinks = false;
+  bool _planning = false;
+
+  /// Waiting to hear which city to plan this in.
+  String? _planNeedsCity;
+
+  /// The city planned last, for "and on Sunday?".
+  String? _planCity;
 
   AiToolRegistry get _tools => AiToolRegistry(
         getResources: () => ref.read(resourcesProvider),
@@ -70,11 +92,17 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
             )),
       );
 
+  final _newest = GlobalKey();
+
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
+        // The list is built upwards from the newest message, so 0 shows its
+        // end. One taller than the screen is shown from its beginning.
+        final tall = _newest.currentContext?.size?.height ?? 0;
+        final room = _scrollController.position.viewportDimension;
         _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
+          (tall + 24 - room).clamp(0, double.infinity),
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOut,
         );
@@ -95,13 +123,16 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       _messages.add(ChatMessage(text: query, isUser: true));
       _isThinking = true;
       _checkingLinks = saving;
+      _planning = _planNeedsCity != null ||
+          PlanRequest.parse(query, DateTime.now()) != null;
     });
     _scrollToBottom();
 
     ChatMessage reply;
     try {
       reply = saving ? await _saveLinks(query) : await _answer(query);
-    } catch (_) {
+    } catch (e) {
+      debugPrint('[Assistant] $e');
       reply = ChatMessage(
           text: 'Something went wrong there. Please try again.', isUser: false);
     }
@@ -110,6 +141,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       _isThinking = false;
       _messages.add(reply);
     });
+    Haptics.tick();
     _scrollToBottom();
   }
 
@@ -118,6 +150,14 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   /// Clear requests are answered on the phone: instant, free and offline.
   /// Everything else goes to the AI, once the user has agreed to that.
   Future<ChatMessage> _answer(String query) async {
+    final now = DateTime.now();
+    final waiting = _planNeedsCity;
+    _planNeedsCity = null;
+    final asked = PlanRequest.parse(query, now) ??
+        (waiting != null && query.split(' ').length < 4
+            ? PlanRequest.parse('$waiting in ${cityName(query)}', now)
+            : null);
+    if (asked != null) return _planDay(query, asked, now);
     final local = await _tools.processQuery(query);
     final offlineReply = ChatMessage(
       text: local.message,
@@ -166,6 +206,126 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
         proposal: local.proposal,
       );
     }
+  }
+
+  /// Made on the phone. Saved places come first; the map fills what is open.
+  Future<ChatMessage> _planDay(
+      String query, PlanRequest asked, DateTime now) async {
+    ChatMessage say(String text) => ChatMessage(text: text, isUser: false);
+    final spots =
+        buildSpots(ref.read(resourcesProvider), ref.read(placesProvider))
+            .where(canVisit)
+            .toList();
+    // "I'm free Saturday" right after talking about Hyderabad means there.
+    var where = asked.city ?? (asked.here ? null : _planCity);
+
+    ChatMessage askCity([String before = '']) {
+      _planNeedsCity = query;
+      final cities = {
+        for (final s in spots)
+          if ((s.place?.city ?? cityIn(s.name)) case final city?) city,
+      }.take(4);
+      return say([
+        if (before.isNotEmpty) before,
+        'Which city should I plan it in?',
+        if (cities.isNotEmpty) 'You saved places in ${cities.join(', ')}.',
+      ].join(' '));
+    }
+
+    // Only decides where to start when a city is known, so do not wait long.
+    Future<(double, double)?> locate() async => ref.read(locateProvider)();
+    final here = await locate().timeout(
+        Duration(seconds: where == null ? 12 : 2),
+        onTimeout: () => null);
+    final me = here == null ? null : LatLng(here.$1, here.$2);
+
+    City? city;
+    var offline = false;
+    try {
+      if (where != null) {
+        city = await ref.read(findCityProvider)(where);
+      } else if (me != null) {
+        city = City('', '', me.latitude, me.longitude);
+        final named = await ref
+            .read(cityPlacesProvider)
+            .cityAt(me.latitude, me.longitude);
+        where = named?.name;
+        city = City(where ?? '', '', me.latitude, me.longitude);
+      }
+    } catch (_) {
+      offline = true; // the city written on each saved place is enough
+    }
+    if (where == null && city == null) return askCity();
+
+    final centre = city == null ? null : LatLng(city.latitude, city.longitude);
+    final near = spots
+        .where((s) =>
+            centre != null && s.distanceFrom(centre)! < 40000 ||
+            where != null &&
+                (s.place?.city.toLowerCase() == where.toLowerCase() ||
+                    s.name.toLowerCase().contains(where.toLowerCase())))
+        .toList();
+    if (city == null && !offline && near.isEmpty) {
+      return askCity('I could not find $where on the map.');
+    }
+    _planCity = where;
+
+    // Somewhere new first; places already visited only if nothing else is left.
+    final fresh = near.where((s) => s.place?.isVisited != true).toList();
+    final pool = fresh.isEmpty ? near : fresh;
+    final isHere = me != null &&
+        (centre == null
+            ? pool.any((s) => s.distanceFrom(me)! < 40000)
+            : const Distance()(me, centre) < 40000);
+    final start = isHere ? me : centre;
+    var stops = planStops(pool, asked.slots, start: start);
+    final mine = stops.length;
+    if (mine < 3 && mine < asked.slots.length && city != null) {
+      try {
+        final known = await ref.read(cityStoreProvider).sights(city);
+        final visited = {
+          for (final p in ref.read(placesProvider))
+            if (p.isVisited) p.id
+        };
+        stops = planStops(
+          pool,
+          asked.slots,
+          start: start,
+          extra: suggestions(
+              known.where((p) => !visited.contains(p.id)).toList(), near),
+        );
+      } catch (_) {
+        offline = true;
+      }
+    }
+    final place = where ?? 'your area';
+    if (stops.isEmpty) {
+      return say(offline
+          ? 'I could not reach the map. Check your internet and ask me again.'
+          : 'The map has too little in $place to plan a day. Try a bigger city nearby.');
+    }
+    final day = asked.dayName(now);
+    final left = near.isEmpty ? 0 : pool.length - mine;
+    final added = stops.length - mine;
+    return ChatMessage(
+      isUser: false,
+      text: [
+        if (mine == 0)
+          'You have no saved places in $place yet, so I picked well-known sights.'
+        else if (added > 0)
+          'I started with the ${mine == 1 ? 'place' : '$mine places'} you saved and added well-known sights.'
+        else
+          'Here is a day from places you saved, each one close to the last.',
+        if (left > 0 && added == 0) '$left more did not fit.',
+        'Check opening hours before you go.',
+      ].join(' '),
+      plan: DayPlan(
+        where == null ? '$day near you' : '$day in $where',
+        withMeals(stops, asked.slots),
+        left: left,
+        fromHere: isHere,
+      ),
+    );
   }
 
   Future<ChatMessage> _askAi() async {
@@ -233,6 +393,10 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   }
 
   Future<void> _apply(AiActionProposal proposal) async {
+    if (proposal.actionType == 'places') {
+      showPostPlaces(context, proposal.parameters['item'] as ResourceModel);
+      return;
+    }
     if (proposal.actionType == 'allow_ai') {
       await _app.put('aiAllowed', true);
       setState(() {
@@ -272,14 +436,28 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
             '${Uri.parse(r.url).host}: ${describeIntake(r, collectionNameOf(container, r.resource))}',
       ].join('\n');
     }
+    final items = results.map((r) => r.resource).nonNulls.toList();
+    final listing = items.where((r) => placesInPost(r) != null).firstOrNull;
     return ChatMessage(
       text: summary,
       isUser: false,
-      attachedResources: results.map((r) => r.resource).nonNulls.toList(),
+      attachedResources: items,
+      proposal: listing == null
+          ? null
+          : AiActionProposal(
+              id: listing.id,
+              description:
+                  'This post lists ${placesInPost(listing)!.length} places',
+              details: 'See them on a map and save the ones you like.',
+              actionType: 'places',
+              targetResourceIds: const [],
+              parameters: {'item': listing},
+            ),
     );
   }
 
   static const _suggestions = [
+    ('Plan my day', CupertinoIcons.map),
     ('Latest saves', CupertinoIcons.clock),
     ('Show GitHub links', CupertinoIcons.chevron_left_slash_chevron_right),
     ('Saved this week', CupertinoIcons.calendar),
@@ -298,8 +476,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
   Widget build(BuildContext context) {
     final side = AppLayout.side(context, max: AppLayout.maxReading);
     final started = _messages.isNotEmpty;
-    // Sits above the floating nav, which hides while typing.
-    final typing = View.of(context).viewInsets.bottom > 0;
+    final shown = _messages.length + (_isThinking ? 1 : 0);
     // Older messages show live items, so rebuild when either changes.
     ref
       ..watch(resourcesProvider)
@@ -315,19 +492,36 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
             ),
             Expanded(
               child: started
-                  ? ListView.separated(
-                      controller: _scrollController,
-                      padding: EdgeInsets.fromLTRB(side, 8, side, 16),
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: _messages.length + (_isThinking ? 1 : 0),
-                      separatorBuilder: (_, __) => const SizedBox(height: 20),
-                      itemBuilder: (_, i) => i == _messages.length
-                          ? _Thinking(
-                              label: _checkingLinks
-                                  ? 'Checking the link'
-                                  : 'Searching your vault')
-                          : _buildMessage(_messages[i])
-                              .entrance(context, replay: _messages[i]),
+                  // Built from the bottom up, so the newest message stays in
+                  // view when the keyboard opens or the text box grows. A short
+                  // chat still starts at the top.
+                  ? Align(
+                      alignment: Alignment.topCenter,
+                      child: ListView.separated(
+                        controller: _scrollController,
+                        reverse: true,
+                        shrinkWrap: true,
+                        padding: EdgeInsets.fromLTRB(side, 8, side, 16),
+                        physics: const BouncingScrollPhysics(),
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        itemCount: shown,
+                        separatorBuilder: (_, __) => const SizedBox(height: 20),
+                        itemBuilder: (_, fromEnd) {
+                          final i = shown - 1 - fromEnd;
+                          return i == _messages.length
+                              ? _Thinking(
+                                  label: _checkingLinks
+                                      ? 'Checking the link'
+                                      : _planning
+                                          ? 'Planning your day'
+                                          : 'Searching your vault')
+                              : KeyedSubtree(
+                                  key: fromEnd == 0 ? _newest : null,
+                                  child: _buildMessage(_messages[i]),
+                                ).entrance(context, replay: _messages[i]);
+                        },
+                      ),
                     )
                   : _buildIntro(side).entrance(context, index: 1),
             ),
@@ -343,15 +537,19 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                     ),
                 ],
               ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(side, 12, side, typing ? 12 : 92),
+            AnimatedPadding(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              padding: EdgeInsets.fromLTRB(side, 12, side, widget.below),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
                     child: AppField(
                       controller: _textController,
                       placeholder: 'Paste a link or ask',
                       fill: AppColors.surface,
+                      maxLines: 4,
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _sendMessage(),
                     ),
@@ -363,6 +561,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
                     size: 54,
                     background: AppColors.ink,
                     foreground: Colors.white,
+                    feel: Haptics.tap,
                     onTap: _sendMessage,
                   ),
                 ],
@@ -470,6 +669,10 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
           const SizedBox(height: 8),
           for (final res in msg.attachedResources) _buildResult(res),
         ],
+        if (msg.plan case final plan?) ...[
+          const SizedBox(height: 12),
+          PlanCard(plan),
+        ],
         // Changes only run after the user confirms them here.
         if (msg.proposal != null && !msg.proposal!.isExecuted) ...[
           const SizedBox(height: 12),
@@ -513,7 +716,7 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (proposal.actionType != 'allow_ai') ...[
+          if (!const {'allow_ai', 'places'}.contains(proposal.actionType)) ...[
             Text('Suggested change', style: AppText.label),
             const SizedBox(height: 4),
           ],
@@ -527,7 +730,11 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
             children: [
               Expanded(
                 child: AppButton(
-                  label: proposal.actionType == 'allow_ai' ? 'Allow' : 'Apply',
+                  label: switch (proposal.actionType) {
+                    'allow_ai' => 'Allow',
+                    'places' => 'See places',
+                    _ => 'Apply',
+                  },
                   height: 48,
                   style: AppButtonStyle.lime,
                   onTap: () => _apply(proposal),
@@ -537,7 +744,9 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
               Expanded(
                 child: AppButton(
                   label:
-                      proposal.actionType == 'allow_ai' ? 'Not now' : 'Dismiss',
+                      const {'allow_ai', 'places'}.contains(proposal.actionType)
+                          ? 'Not now'
+                          : 'Dismiss',
                   height: 48,
                   style: AppButtonStyle.soft,
                   onTap: () => setState(() => proposal.isExecuted = true),

@@ -48,6 +48,9 @@ String? cityIn(String text) {
   return null;
 }
 
+/// True for "Hyderabad", which says nothing about where in Hyderabad.
+bool isJustACity(String name) => _cities.containsValue(name.trim());
+
 /// Places written in the text, best first. A line marked as a location always
 /// counts. A bare city only counts when [aboutPlaces] is set, since cricket or
 /// news posts name cities too.

@@ -8,6 +8,7 @@ import '../../core/providers/places_provider.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
+import '../../core/theme/grow_route.dart';
 import '../../core/theme/resource_components.dart';
 
 class PlaceDetailScreen extends ConsumerStatefulWidget {
@@ -24,16 +25,6 @@ class PlaceDetailScreen extends ConsumerStatefulWidget {
 
 class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
   @override
-  void initState() {
-    super.initState();
-    if (widget.found case final found?) {
-      Future.microtask(() {
-        if (mounted) ref.read(placesProvider.notifier).remember(found);
-      });
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final places = ref.watch(placesProvider);
     final place = places.firstWhere(
@@ -46,7 +37,9 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
         .toList();
 
     final side = AppLayout.side(context, max: AppLayout.maxReading);
-    final notifier = ref.read(placesProvider.notifier);
+    // Kept only once something is done with it. Doing that on opening would
+    // redraw both pages in the middle of the animation.
+    PlacesNotifier keep() => ref.read(placesProvider.notifier)..remember(place);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light.copyWith(
@@ -92,7 +85,7 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                           style: place.isSaved
                               ? AppButtonStyle.lime
                               : AppButtonStyle.ink,
-                          onTap: () => notifier.toggleSaved(place.id),
+                          onTap: () => keep().toggleSaved(place.id),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -105,7 +98,7 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                           style: place.isVisited
                               ? AppButtonStyle.lime
                               : AppButtonStyle.soft,
-                          onTap: () => notifier.markVisited(place.id),
+                          onTap: () => keep().markVisited(place.id),
                         ),
                       ),
                     ],
@@ -144,7 +137,7 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                           background: Colors.transparent,
                           foreground: AppColors.inkMuted,
                           onTap: () =>
-                              notifier.unlinkResource(place.id, resource.id),
+                              keep().unlinkResource(place.id, resource.id),
                         ),
                       ),
                 ],
@@ -184,9 +177,9 @@ class _PlaceDetailScreenState extends ConsumerState<PlaceDetailScreen> {
                       trailing: const Icon(CupertinoIcons.add,
                           size: 18, color: AppColors.ink),
                       onTap: () {
-                        ref
-                            .read(placesProvider.notifier)
-                            .linkResource(place.id, r.id);
+                        ref.read(placesProvider.notifier)
+                          ..remember(place)
+                          ..linkResource(place.id, r.id);
                         Navigator.pop(ctx);
                       },
                     ),
@@ -205,82 +198,90 @@ class _PlaceHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final side = AppLayout.side(context, max: AppLayout.maxReading);
+    // Only the photo travels. What lies on it appears when it has nearly
+    // arrived, and leaves first on the way back.
+    final arriving = ModalRoute.of(context)!.animation!;
+    Widget fadeLate(double from, Widget child) => FadeTransition(
+          opacity: arriving.drive(CurveTween(curve: Interval(from, 1))),
+          child: child,
+        );
     return ClipRRect(
       borderRadius:
           const BorderRadius.vertical(bottom: Radius.circular(AppRadius.panel)),
       child: SizedBox(
-        height: 440,
+        height: GrowRoute.photoHeight,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Hero(
-              tag: 'place-${place.id}',
-              child: NetImage(
-                url: place.imageUrl,
-                icon: place.categoryVectorIcon,
-                tone: const Color(0xFF39402E),
-                iconSize: 64,
-              ),
+            NetImage(
+              url: place.imageUrl,
+              icon: place.categoryVectorIcon,
+              // The same as on the card it grew from, scaled up with it.
+              tone: AppColors.placeTone(place.category),
+              iconSize: 78,
             ),
             // Keeps the status bar, buttons and title readable on any photo.
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0x73000000),
-                    Color(0x00000000),
-                    Color(0x00000000),
-                    Color(0xD9000000),
-                  ],
-                  stops: [0, 0.28, 0.45, 1],
-                ),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                side,
-                MediaQuery.paddingOf(context).top + 12,
-                side,
-                24,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  PageBar(
-                    action: AppButton(
-                      label: 'Directions',
-                      icon: CupertinoIcons.arrow_up_right,
-                      style: AppButtonStyle.lime,
-                      height: 44,
-                      onTap: () async {
-                        final url = Uri.parse(
-                          'https://maps.google.com/?q=${place.latitude},${place.longitude}',
-                        );
-                        if (await canLaunchUrl(url)) launchUrl(url);
-                      },
+            fadeLate(
+                0.25,
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0x73000000),
+                        Color(0x00000000),
+                        Color(0x00000000),
+                        Color(0xD9000000),
+                      ],
+                      stops: [0, 0.28, 0.45, 1],
                     ),
-                  ).entrance(context, index: 7),
-                  const Spacer(),
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      place.name,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.display.copyWith(color: Colors.white),
-                    ),
-                  ).entrance(context, index: 7),
-                  const SizedBox(height: 10),
-                  Text(
-                    place.address,
-                    style:
-                        AppText.body.copyWith(color: const Color(0xE6FFFFFF)),
-                  ).entrance(context, index: 8),
-                ],
-              ),
-            ),
+                  ),
+                )),
+            fadeLate(
+                0.5,
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    side,
+                    MediaQuery.paddingOf(context).top + 12,
+                    side,
+                    24,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      PageBar(
+                        action: AppButton(
+                          label: 'Directions',
+                          icon: CupertinoIcons.arrow_up_right,
+                          style: AppButtonStyle.lime,
+                          height: 44,
+                          onTap: () async {
+                            final url = Uri.https(
+                                'maps.google.com', '/', {'q': place.mapsQuery});
+                            if (await canLaunchUrl(url)) launchUrl(url);
+                          },
+                        ),
+                      ),
+                      const Spacer(),
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          place.name,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.display.copyWith(color: Colors.white),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        place.address,
+                        style: AppText.body
+                            .copyWith(color: const Color(0xE6FFFFFF)),
+                      ),
+                    ],
+                  ),
+                )),
           ],
         ),
       ),

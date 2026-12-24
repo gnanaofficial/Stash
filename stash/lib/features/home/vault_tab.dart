@@ -1,11 +1,14 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers/app_providers.dart';
+import '../../core/providers/shared_provider.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
 import '../add/add_resource_sheet.dart';
 import '../collection/collection_screen.dart';
 import '../search/search_screen.dart';
+import '../shared/shared_screen.dart';
+import '../shared/shared_sheets.dart';
 import 'widgets/collection_card.dart';
 import 'widgets/collection_sheet.dart';
 import 'widgets/recent_row.dart';
@@ -20,6 +23,13 @@ class VaultTab extends ConsumerStatefulWidget {
 
 class _VaultTabState extends ConsumerState<VaultTab> {
   final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    // A friend may have changed something meanwhile.
+    Future.microtask(ref.read(sharedProvider.notifier).refresh);
+  }
 
   @override
   void dispose() {
@@ -79,6 +89,12 @@ class _VaultTabState extends ConsumerState<VaultTab> {
           SliverToBoxAdapter(child: RecentItemsRow(resources: recent)),
         ],
         SliverPadding(
+          padding: EdgeInsets.fromLTRB(side, 20, side, 4),
+          sliver: SliverToBoxAdapter(
+            child: const _WithFriends().entrance(context, index: 6),
+          ),
+        ),
+        SliverPadding(
           padding: EdgeInsets.fromLTRB(side, 20, side, 0),
           sliver: SliverToBoxAdapter(
             child: const SectionTitle(title: 'Collections')
@@ -125,6 +141,74 @@ class _VaultTabState extends ConsumerState<VaultTab> {
           ),
         const SliverToBoxAdapter(
             child: SizedBox(height: AppLayout.navClearance)),
+      ],
+    );
+  }
+}
+
+/// Collections shared with friends, or how to start one.
+class _WithFriends extends ConsumerWidget {
+  const _WithFriends();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final all = ref.watch(sharedProvider).all;
+    void start() =>
+        showAppSheet<void>(context, (_) => const StartSharedSheet());
+    const chevron =
+        Icon(CupertinoIcons.chevron_right, size: 16, color: AppColors.inkFaint);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionTitle(title: 'With friends'),
+        const SizedBox(height: 4),
+        RowGroup(
+          children: [
+            for (final c in all)
+              Pressable(
+                radius: 0,
+                onTap: () => Navigator.push(
+                  context,
+                  CupertinoPageRoute<void>(
+                      builder: (_) => SharedScreen(id: c.id)),
+                ),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(c.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppText.bodyStrong),
+                            const SizedBox(height: 2),
+                            Text(sharedSummary(c), style: AppText.label),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Faces(c.members.values),
+                      const SizedBox(width: 10),
+                      chevron,
+                    ],
+                  ),
+                ),
+              ),
+            InfoRow(
+              icon: CupertinoIcons.person_2,
+              title: 'Share with friends',
+              subtitle: all.isEmpty
+                  ? 'Plan a trip together: everyone adds and votes'
+                  : 'Start another, or join with a code',
+              trailing: chevron,
+              onTap: start,
+            ),
+          ],
+        ),
       ],
     );
   }

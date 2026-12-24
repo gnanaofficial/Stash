@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import '../services/haptics.dart';
 import 'app_theme.dart';
 
 export 'reveal.dart';
@@ -15,6 +16,9 @@ class Pressable extends StatefulWidget {
   final String? label;
   final bool? selected;
 
+  /// The vibration a tap gives, if any.
+  final VoidCallback? feel;
+
   const Pressable({
     super.key,
     required this.child,
@@ -23,6 +27,7 @@ class Pressable extends StatefulWidget {
     this.radius = AppRadius.card,
     this.label,
     this.selected,
+    this.feel,
   });
 
   @override
@@ -33,6 +38,11 @@ class _PressableState extends State<Pressable> {
   bool _down = false;
   bool _hover = false;
   bool _focus = false;
+
+  void _tap() {
+    widget.feel?.call();
+    widget.onTap?.call();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +55,7 @@ class _PressableState extends State<Pressable> {
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (_) {
-            widget.onTap?.call();
+            _tap();
             return null;
           },
         ),
@@ -58,11 +68,16 @@ class _PressableState extends State<Pressable> {
         selected: widget.selected,
         label: widget.label,
         excludeSemantics: widget.label != null,
-        onTap: widget.label != null ? widget.onTap : null,
+        onTap: widget.label != null && widget.onTap != null ? _tap : null,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onLongPress: widget.onLongPress,
+          onTap: widget.onTap == null ? null : _tap,
+          onLongPress: widget.onLongPress == null
+              ? null
+              : () {
+                  Haptics.firm();
+                  widget.onLongPress!();
+                },
           onTapDown: (_) => setState(() => _down = true),
           onTapUp: (_) => setState(() => _down = false),
           onTapCancel: () => setState(() => _down = false),
@@ -120,6 +135,7 @@ class AppButton extends StatelessWidget {
     };
     return Pressable(
       onTap: loading ? null : onTap,
+      feel: Haptics.tap,
       radius: AppRadius.pill,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
@@ -164,6 +180,7 @@ class RoundIconButton extends StatelessWidget {
   final Color foreground;
   final int badge;
   final double size;
+  final VoidCallback feel;
 
   const RoundIconButton({
     super.key,
@@ -174,12 +191,14 @@ class RoundIconButton extends StatelessWidget {
     this.foreground = AppColors.ink,
     this.badge = 0,
     this.size = 44,
+    this.feel = Haptics.tick,
   });
 
   @override
   Widget build(BuildContext context) {
     return Pressable(
       onTap: onTap,
+      feel: feel,
       radius: AppRadius.pill,
       label: badge > 0 ? '$label, $badge waiting' : label,
       child: Stack(
@@ -252,6 +271,7 @@ class AppChip extends StatelessWidget {
     final foreground = selected ? Colors.white : AppColors.ink;
     return Pressable(
       onTap: onTap,
+      feel: Haptics.tick,
       radius: AppRadius.pill,
       selected: selected,
       child: AnimatedContainer(
@@ -410,6 +430,7 @@ class SegmentedSwitch extends StatelessWidget {
                 Expanded(
                   child: Pressable(
                     onTap: () => onChanged(i),
+                    feel: i == selected ? null : Haptics.tick,
                     radius: AppRadius.pill,
                     selected: i == selected,
                     child: Center(
@@ -455,6 +476,9 @@ class AppField extends StatefulWidget {
   final Iterable<String>? autofillHints;
   final bool autofocus;
 
+  /// Grows with the text up to this many lines.
+  final int maxLines;
+
   const AppField({
     super.key,
     required this.controller,
@@ -469,6 +493,7 @@ class AppField extends StatefulWidget {
     this.onSubmitted,
     this.autofillHints,
     this.autofocus = false,
+    this.maxLines = 1,
   });
 
   @override
@@ -502,7 +527,11 @@ class _AppFieldState extends State<AppField> {
       style: AppText.body,
       cursorColor: AppColors.ink,
       obscureText: _hidden,
-      keyboardType: widget.keyboardType,
+      minLines: 1,
+      maxLines: widget.maxLines,
+      // A plain keyboard keeps its Send key even when the text wraps.
+      keyboardType: widget.keyboardType ??
+          (widget.maxLines > 1 ? TextInputType.text : null),
       textInputAction: widget.textInputAction,
       onChanged: widget.onChanged,
       onSubmitted: widget.onSubmitted,

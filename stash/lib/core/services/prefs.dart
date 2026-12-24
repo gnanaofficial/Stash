@@ -16,8 +16,18 @@ class Prefs {
   /// Skip animations, whatever the phone's own setting is.
   static const lessMotion = 'lessMotion';
 
+  /// Lock the app behind the phone's fingerprint, face or PIN.
+  static const fingerprint = 'fingerprintLock';
+
+  /// Buzz when near a saved place.
+  static const nearbyAlerts = 'nearbyAlerts';
+
   static bool isOn(String key) => _app.get(key) == true;
   static Future<void> set(String key, bool on) => _app.put(key, on);
+
+  /// True until the person has chosen yes or no.
+  static bool neverAsked(String key) => _app.get(key) == null;
+
   static final changes = _app.listenable(keys: [lessMotion]);
 }
 

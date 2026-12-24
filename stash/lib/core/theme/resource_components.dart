@@ -1,8 +1,13 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/collection.dart';
+import '../models/place.dart';
 import '../models/resource.dart';
+import '../providers/places_provider.dart';
+import '../services/reel_places.dart';
 import '../../features/browser/browser_screen.dart';
+import '../../features/explore/post_places_sheet.dart';
 import 'app_theme.dart';
 import 'components.dart';
 
@@ -150,6 +155,7 @@ class ResourceTile extends StatelessWidget {
                           const SizedBox(height: 8),
                           Wrap(spacing: 6, runSpacing: 6, children: meta),
                         ],
+                        PostPlacesPill(resource),
                       ],
                     ),
                   ),
@@ -160,6 +166,39 @@ class ResourceTile extends StatelessWidget {
         ),
         if (trailing != null) ...[const SizedBox(width: 8), trailing!],
       ],
+    );
+  }
+}
+
+/// How many places were saved with a post, or else are named in it.
+int postPlaces(ResourceModel item, List<PlaceModel> all) {
+  final saved = all.where((p) => p.fromPost == item.id).length;
+  return saved > 0 ? saved : placesInPost(item)?.length ?? 0;
+}
+
+/// The places inside a saved post, one tap away. Nothing for other items.
+class PostPlacesPill extends ConsumerWidget {
+  final ResourceModel item;
+  const PostPlacesPill(this.item, {super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final places = ref.watch(placesProvider);
+    final count = postPlaces(item, places);
+    if (count == 0) return const SizedBox.shrink();
+    final saved = places.any((p) => p.fromPost == item.id);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Pressable(
+        radius: AppRadius.pill,
+        label: 'Show its $count places',
+        onTap: () => showPostPlaces(context, item),
+        child: StatusPill(
+          label: count == 1 ? '1 place' : '$count places',
+          icon: saved ? CupertinoIcons.location_solid : CupertinoIcons.location,
+          tone: saved ? PillTone.accent : PillTone.neutral,
+        ),
+      ),
     );
   }
 }

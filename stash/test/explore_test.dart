@@ -25,7 +25,8 @@ class FakePlaces extends CityPlaces {
       : City(lat > 13.3 ? 'Tirupati' : 'Chennai', '', lat, lng, auto: true);
 
   @override
-  Future<List<PlaceModel>> load(City city) async {
+  Future<List<PlaceModel>> load(City city,
+      {bool sights = false, void Function()? onGap}) async {
     if (down) throw Exception('down');
     loads++;
     return [

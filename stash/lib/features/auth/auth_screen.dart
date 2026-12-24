@@ -6,11 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/services/biometric_service.dart';
+import '../../core/services/haptics.dart';
+import '../../core/services/prefs.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/sync_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
 import '../home/home_screen.dart';
+import 'lock_screen.dart';
 import '../../core/theme/stash_art.dart';
 
 class AuthScreen extends ConsumerStatefulWidget {
@@ -29,14 +32,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   bool _isLoading = false;
   String? _errorMessage;
   String? _notice;
-  bool _canCheckBiometrics = false;
 
   bool get _isSignUp => _selectedSegment == 1;
 
   @override
   void initState() {
     super.initState();
-    _checkBiometrics();
     // A confirmation link opened from the email signs in on its own.
     _changes = SupabaseService.instance.client?.auth.onAuthStateChange.listen(
       (change) {
@@ -45,20 +46,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       onError: (Object _) => _show(
           error: 'That link has expired or was already used. Try signing in.'),
     );
-  }
-
-  Future<void> _checkBiometrics() async {
-    final canCheck = await BiometricService.instance.canCheckBiometrics();
-    if (mounted) setState(() => _canCheckBiometrics = canCheck);
-  }
-
-  Future<void> _unlockWithBiometrics() async {
-    final authenticated = await BiometricService.instance.authenticate(
-      reason: 'Scan fingerprint to unlock STASH Vault',
-    );
-    if (authenticated && mounted) {
-      _goHome();
-    }
   }
 
   @override
@@ -258,25 +245,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   : const SizedBox(width: double.infinity),
             ),
             const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: AppButton(
-                    label: _isSignUp ? 'Create account' : 'Sign in',
-                    loading: _isLoading,
-                    onTap: _authenticate,
-                  ),
-                ),
-                if (_canCheckBiometrics && !_isSignUp) ...[
-                  const SizedBox(width: 8),
-                  RoundIconButton(
-                    icon: Icons.fingerprint,
-                    label: 'Unlock with fingerprint',
-                    size: 54,
-                    onTap: _unlockWithBiometrics,
-                  ),
-                ],
-              ],
+            AppButton(
+              label: _isSignUp ? 'Create account' : 'Sign in',
+              loading: _isLoading,
+              onTap: _authenticate,
             ),
             const SizedBox(height: 4),
             if (!_isSignUp)
@@ -312,15 +284,31 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         (_) => false,
       );
 
+  /// Once Home is there. Asked a single time for each account on this phone.
+  static Future<void> _offerFingerprint(
+      NavigatorState navigator, BiometricService phone) async {
+    if (!Prefs.neverAsked(Prefs.fingerprint) || !await phone.available()) {
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    if (navigator.mounted) {
+      await showAppSheet<void>(
+          navigator.context, (_) => const FingerprintOffer());
+    }
+  }
+
   void _enter() {
     if (_entered || !mounted) return;
     _entered = true;
+    Haptics.success();
     ref.read(syncProvider.notifier).sync();
+    _offerFingerprint(Navigator.of(context), ref.read(biometricProvider));
     _goHome();
   }
 
   void _show({String? error, String? notice}) {
     if (!mounted) return;
+    if (error != null) Haptics.error();
     setState(() {
       _errorMessage = error;
       _notice = notice;

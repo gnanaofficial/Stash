@@ -20,6 +20,11 @@ const STEPS = [
     closed: ['admins', 'admin_changes', 'admin_approvals'],
     readable: ['app_settings', 'featured_places'],
   },
+  {
+    file: '20261224120000_shared.sql',
+    closed: ['shared_collections', 'shared_members', 'shared_items', 'shared_votes'],
+    readable: [],
+  },
 ]
 const CA = 'https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt'
 

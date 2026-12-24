@@ -7,6 +7,7 @@ import '../../core/models/resource.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/services/cloudflare_r2_service.dart';
 import '../../core/services/auto_file.dart';
+import '../../core/services/haptics.dart';
 import '../../core/services/link_intake.dart';
 import '../../core/services/link_parser.dart';
 import '../../core/services/link_preview_service.dart';
@@ -606,6 +607,7 @@ class _AddResourceSheetState extends ConsumerState<AddResourceSheet> {
 
     await ref.read(resourcesProvider.notifier).addResource(resource);
     if (mounted) Navigator.pop(context);
+    Haptics.success();
     showNotice(existing != null
         ? 'Changes saved'
         : 'Saved to ${collectionNameOf(container, resource)}');

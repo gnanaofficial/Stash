@@ -8,6 +8,9 @@ import '../../core/models/resource.dart';
 import '../../core/providers/admin_provider.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/providers/places_provider.dart';
+import '../../core/services/biometric_service.dart';
+import '../../core/services/haptics.dart';
+import '../../core/services/nearby_alerts.dart';
 import '../../core/services/prefs.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/sync_service.dart';
@@ -16,8 +19,10 @@ import '../../core/theme/components.dart';
 import '../add/item_actions.dart';
 import '../admin/admin_screen.dart';
 import '../auth/auth_screen.dart';
+import '../auth/lock_screen.dart';
 import '../auth/new_password_sheet.dart';
 import 'name_sheet.dart';
+import '../location/nearby_alerts_sheet.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -187,6 +192,34 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             const SectionTitle(title: 'Settings').entrance(context, index: 3),
             RowGroup(
               children: [
+                InfoRow(
+                  icon: Icons.fingerprint,
+                  title: 'Unlock with fingerprint',
+                  subtitle:
+                      'Or your face or phone PIN, each time you open Stash',
+                  trailing: CupertinoSwitch(
+                    value: Prefs.isOn(Prefs.fingerprint),
+                    activeTrackColor: AppColors.ink,
+                    onChanged: _setFingerprint,
+                  ),
+                ),
+                if (ref.read(nearbyAlertsProvider).supported)
+                  InfoRow(
+                    icon: CupertinoIcons.bell,
+                    title: 'Nearby alerts',
+                    subtitle: 'Buzz when I\'m close to a place I saved',
+                    trailing: CupertinoSwitch(
+                      value: Prefs.isOn(Prefs.nearbyAlerts),
+                      activeTrackColor: AppColors.ink,
+                      onChanged: (on) async {
+                        on
+                            ? await showAppSheet<void>(
+                                context, (_) => const NearbyAlertsSheet())
+                            : await ref.read(nearbyAlertsProvider).turnOff();
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
                 _switch(
                   icon: CupertinoIcons.square_pencil,
                   title: 'Ask before saving',
@@ -212,6 +245,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   title: 'Less movement',
                   subtitle: 'Turn animations off',
                   setting: Prefs.lessMotion,
+                ),
+                _switch(
+                  icon: CupertinoIcons.waveform,
+                  title: 'Vibration',
+                  subtitle: 'Small taps you can feel',
+                  setting: Haptics.offKey,
+                  onByDefault: true,
                 ),
               ],
             ).entrance(context, index: 3),
@@ -251,20 +291,38 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     required String title,
     required String subtitle,
     required String setting,
+    bool onByDefault = false, // stored as "off" when it is
   }) =>
       InfoRow(
         icon: icon,
         title: title,
         subtitle: subtitle,
         trailing: CupertinoSwitch(
-          value: Prefs.isOn(setting),
+          value: Prefs.isOn(setting) != onByDefault,
           activeTrackColor: AppColors.ink,
           onChanged: (on) async {
-            await Prefs.set(setting, on);
+            await Prefs.set(setting, on != onByDefault);
+            Haptics.tick();
             if (mounted) setState(() {});
           },
         ),
       );
+
+  Future<void> _setFingerprint(bool on) async {
+    final phone = ref.read(biometricProvider);
+    if (!await phone.available()) {
+      showNotice(
+          'Set up a fingerprint or PIN in your phone\'s settings first.');
+      return;
+    }
+    if (on) {
+      await turnOnFingerprint(phone);
+    } else if (await phone.unlock('Confirm it is you to turn this off') ==
+        Unlock.ok) {
+      await Prefs.set(Prefs.fingerprint, false);
+    }
+    if (mounted) setState(() {});
+  }
 
   Future<void> _export() async {
     final csv =
@@ -321,6 +379,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
       await SupabaseService.instance.signOut();
       await _app.delete('guest');
+      await _app.delete('shared');
+      // The next account on this phone chooses for itself.
+      await _app.delete(Prefs.fingerprint);
       if (!mounted) return;
     } else {
       // A guest is only looking: back must return here, not close the app.

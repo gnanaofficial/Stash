@@ -133,6 +133,7 @@ class AiToolRegistry {
       'Paste one or more links and I check, file and save them.\n'
       'Find things: "biryani reels", "GitHub links from last week", "my favorites".\n'
       'Count: "how many videos do I have?"\n'
+      'Plan: "I\'m free Saturday in Hyderabad".\n'
       'Tidy up: "sort my inbox", "move flutter to GitHub", "delete dosa".\n'
       'Add a folder: "create collection Travel".';
 

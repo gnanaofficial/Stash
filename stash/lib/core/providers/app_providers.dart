@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../models/collection.dart';
+import '../models/place.dart';
 import '../models/resource.dart';
 import '../services/auto_file.dart';
+import 'places_provider.dart';
 
 class CollectionsNotifier extends Notifier<List<CollectionModel>> {
   Box<CollectionModel> get _box => Hive.box<CollectionModel>('collections');
@@ -96,9 +98,14 @@ class ResourcesNotifier extends Notifier<List<ResourceModel>> {
     state = _newestFirst();
   }
 
-  Future<void> deleteResource(String id) async {
+  /// Also takes the places that came with it; they are returned for Undo.
+  Future<List<PlaceModel>> deleteResource(String id) async {
+    final places = Hive.isBoxOpen('places')
+        ? ref.read(placesProvider.notifier).removeFrom(id)
+        : const <PlaceModel>[];
     await _box.delete(id);
     state = _newestFirst();
+    return places;
   }
 
   Future<void> toggleFavorite(String id) async {

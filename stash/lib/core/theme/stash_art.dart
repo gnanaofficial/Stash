@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart';
+import '../services/haptics.dart';
 import 'app_theme.dart';
 
 /// Cards for each kind of saved item fall into a dark box, rest, sink inside,
@@ -31,6 +32,23 @@ class _StashArtState extends State<StashArt>
     vsync: this,
     duration: const Duration(milliseconds: 6500),
   );
+
+  static double _landing(int i) => 0.02 + i * _between + _fall / 2.75;
+  int _landed = 0;
+
+  /// A tick for each card, only when they fall a single time.
+  void _feelLandings() {
+    if (_landed < _cards.length && _round.value >= _landing(_landed)) {
+      _landed++;
+      Haptics.tick();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.once != null) _round.addListener(_feelLandings);
+  }
 
   @override
   void didChangeDependencies() {
@@ -74,7 +92,7 @@ class _StashArtState extends State<StashArt>
     // The box dips a little each time a card lands.
     var dip = 0.0;
     for (var i = 0; i < _cards.length; i++) {
-      final landed = 0.02 + i * _between + _fall / 2.75;
+      final landed = _landing(i);
       final since = _part(t, landed, landed + 0.05);
       if (since > 0 && since < 1) dip += 7 * (1 - since);
     }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart' show Icons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/providers/admin_provider.dart';
 import '../../core/providers/explore_provider.dart';
+import '../../core/services/haptics.dart';
 import '../../core/services/place_finder.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
@@ -112,10 +113,12 @@ class _CodeSheetState extends ConsumerState<CodeSheet> {
         .useCode(widget.changeId, _code.text);
     if (!mounted) return;
     if (result == AdminResult.applied) {
+      Haptics.success();
       Navigator.pop(context);
       showNotice('Changed for everyone');
       return;
     }
+    Haptics.error();
     _code.clear();
     setState(() {
       _busy = false;

@@ -35,6 +35,14 @@ class AppColors {
 
   static Color tone(int index) => tones[index % tones.length];
 
+  static Color placeTone(String category) => switch (category.toLowerCase()) {
+        'cafe' => amber,
+        'food' => coral,
+        'shopping' => pink,
+        'hotel' => sky,
+        _ => mint,
+      };
+
   static Color sourceTone(String source) {
     switch (source.toLowerCase()) {
       case 'instagram':

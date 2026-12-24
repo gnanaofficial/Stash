@@ -49,6 +49,11 @@ class PlaceModel extends HiveObject {
   @HiveField(13)
   late String notes;
 
+  /// The saved post this came with. It belongs to that post: shown under it
+  /// and deleted with it.
+  @HiveField(14)
+  String? fromPost;
+
   PlaceModel({
     required this.id,
     required this.name,
@@ -64,10 +69,18 @@ class PlaceModel extends HiveObject {
     this.isSaved = false,
     this.isVisited = false,
     this.notes = '',
+    this.fromPost,
   }) : linkedResourceIds = linkedResourceIds ?? [];
 
   /// The price band in rupees; places saved long ago were stored with dollars.
   String get price => priceLevel.replaceAll('\$', '\u20b9');
+
+  /// Only the part of town is known, not the exact spot.
+  bool get isRough => id.startsWith('rough_');
+
+  /// What to hand to Google Maps, which can find a rough place by its name.
+  String get mapsQuery =>
+      isRough ? '$name, $address, $city' : '$latitude,$longitude';
 
   IconData get categoryVectorIcon {
     switch (category.toLowerCase()) {

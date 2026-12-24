@@ -4,14 +4,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../core/models/resource.dart';
 import '../../core/providers/app_providers.dart';
+import '../../core/providers/places_provider.dart';
+import '../../core/providers/shared_provider.dart';
+import '../../core/services/haptics.dart';
 import '../../core/services/link_intake.dart';
+import '../../core/services/reel_places.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
 import '../browser/browser_screen.dart';
+import '../explore/post_places_sheet.dart';
+import '../shared/shared_sheets.dart';
 import 'add_resource_sheet.dart';
 
 /// Shared by snackbars raised from outside a screen, such as a share.
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
+
+/// How far notices sit above the bottom: over the menu, and in the chat over
+/// the text box too. Set by the page that has them.
+double noticeLift = 96;
 
 /// Snackbar with up to two actions, raised clear of the floating nav.
 void showNotice(
@@ -25,7 +35,7 @@ void showNotice(
   messenger.clearSnackBars();
   messenger.showSnackBar(SnackBar(
     duration: duration,
-    margin: const EdgeInsets.fromLTRB(16, 0, 16, 96),
+    margin: EdgeInsets.fromLTRB(16, 0, 16, noticeLift),
     padding: const EdgeInsets.fromLTRB(20, 6, 8, 6),
     content: Row(
       children: [
@@ -37,6 +47,7 @@ void showNotice(
         ),
         for (final (label, run) in actions)
           Pressable(
+            feel: Haptics.tap,
             onTap: () {
               messenger.hideCurrentSnackBar();
               run();
@@ -59,13 +70,25 @@ void showNotice(
 void deleteWithUndo(BuildContext context, ResourceModel item) {
   // The container outlives the screen, so Undo still works after leaving it.
   final container = ProviderScope.containerOf(context, listen: false);
-  container.read(resourcesProvider.notifier).deleteResource(item.id);
-  showNotice('Deleted', actions: [
-    (
-      'Undo',
-      () => container.read(resourcesProvider.notifier).addResource(item)
-    ),
-  ]);
+  final count =
+      container.read(placesProvider).where((p) => p.fromPost == item.id).length;
+  final places =
+      container.read(resourcesProvider.notifier).deleteResource(item.id);
+  Haptics.firm();
+  showNotice(
+      count == 0
+          ? 'Deleted'
+          : 'Deleted with its $count ${count == 1 ? 'place' : 'places'}',
+      actions: [
+        (
+          'Undo',
+          () async {
+            final gone = await places;
+            container.read(placesProvider.notifier).putBack(gone);
+            await container.read(resourcesProvider.notifier).addResource(item);
+          }
+        ),
+      ]);
 }
 
 /// One sentence describing what happened to a sent link.
@@ -140,6 +163,19 @@ void showItemActions(BuildContext context, ResourceModel item,
               item.processingState = 'organized';
               notifier.addResource(item);
             }),
+          row(CupertinoIcons.person_2, 'Share with friends', () {
+            final shared = ProviderScope.containerOf(context, listen: false)
+                .read(sharedProvider);
+            showAppSheet<void>(
+              context,
+              (_) => shared.me == null
+                  ? const StartSharedSheet()
+                  : ShareItemSheet(item),
+            );
+          }),
+          if (placesInPost(item) case final listed?)
+            row(CupertinoIcons.map, 'Show its ${listed.length} places',
+                () => showPostPlaces(context, item)),
           if (!inBrowser)
             row(CupertinoIcons.arrow_up_right, 'Open',
                 () => openResource(context, item)),
@@ -154,7 +190,7 @@ void showItemActions(BuildContext context, ResourceModel item,
             item.isFavorite ? 'Remove favorite' : 'Mark as favorite',
             () => notifier.toggleFavorite(item.id),
           ),
-          row(CupertinoIcons.share, 'Share',
+          row(CupertinoIcons.share, 'Send the link',
               () => SharePlus.instance.share(ShareParams(text: item.url))),
           row(CupertinoIcons.trash, 'Delete', () {
             deleteWithUndo(context, item);

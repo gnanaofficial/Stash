@@ -2,66 +2,22 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:latlong2/latlong.dart';
 import '../../core/models/place.dart';
 import '../../core/models/resource.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/providers/places_provider.dart';
 import '../../core/services/location_service.dart';
+import '../../core/services/map_spots.dart';
+import '../../core/services/nearby_alerts.dart';
+import '../../core/services/prefs.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
+import '../../core/theme/grow_route.dart';
 import '../../core/theme/resource_components.dart';
 import '../add/item_actions.dart';
 import '../explore/place_detail_screen.dart';
-
-/// One point on the map with everything saved there.
-class MapSpot {
-  final String name;
-  final LatLng at;
-  final List<ResourceModel> items = [];
-  final PlaceModel? place;
-
-  MapSpot(this.name, this.at, {this.place});
-
-  int get count => items.length + (place == null ? 0 : 1);
-
-  /// In metres, or null when the phone's position is unknown.
-  double? distanceFrom(LatLng? me) => me == null
-      ? null
-      : Geolocator.distanceBetween(
-          me.latitude, me.longitude, at.latitude, at.longitude);
-}
-
-/// Groups what is saved within about 100 metres of each other.
-List<MapSpot> buildSpots(List<ResourceModel> items, List<PlaceModel> places) {
-  String key(double lat, double lng) =>
-      '${lat.toStringAsFixed(3)},${lng.toStringAsFixed(3)}';
-  final spots = <String, MapSpot>{
-    for (final p in places)
-      if (p.isSaved)
-        key(p.latitude, p.longitude):
-            MapSpot(p.name, LatLng(p.latitude, p.longitude), place: p),
-  };
-  for (final r in items) {
-    final (lat, lng) = (r.latitude, r.longitude);
-    if (lat == null || lng == null || lat.abs() > 90 || lng.abs() > 180) {
-      continue;
-    }
-    spots
-        .putIfAbsent(key(lat, lng),
-            () => MapSpot(r.locationName ?? 'Saved place', LatLng(lat, lng)))
-        .items
-        .add(r);
-  }
-  return spots.values.toList();
-}
-
-String distanceLabel(double metres) => metres < 950
-    ? '${(metres / 50).ceil() * 50} m away'
-    : metres < 9950
-        ? '${(metres / 1000).toStringAsFixed(1)} km away'
-        : '${(metres / 1000).round()} km away';
+import 'nearby_alerts_sheet.dart';
 
 class LocationFeedScreen extends ConsumerStatefulWidget {
   const LocationFeedScreen({super.key});
@@ -291,6 +247,21 @@ class _LocationFeedScreenState extends ConsumerState<LocationFeedScreen> {
                     onTap: () => _locate(move: true),
                   ),
           ),
+          if (ref.read(nearbyAlertsProvider).supported &&
+              !Prefs.isOn(Prefs.nearbyAlerts))
+            Positioned(
+              top: 10,
+              right: 62,
+              child: RoundIconButton(
+                icon: CupertinoIcons.bell,
+                label: 'Turn on nearby alerts',
+                onTap: () async {
+                  await showAppSheet<void>(
+                      context, (_) => const NearbyAlertsSheet());
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
         ],
       ),
     );
@@ -309,12 +280,33 @@ class _LocationFeedScreenState extends ConsumerState<LocationFeedScreen> {
         ),
       );
     }
+    // Places that came with one post stay together, where the nearest one is.
+    final posts = {for (final r in ref.watch(resourcesProvider)) r.id: r};
+    final groups = <String, List<MapSpot>>{};
+    for (final s in spots) {
+      final post = s.place?.fromPost;
+      if (posts.containsKey(post)) (groups[post!] ??= []).add(s);
+    }
+    groups.removeWhere((_, of) => of.length < 2);
+    final entries = <Object>{
+      for (final s in spots)
+        groups.containsKey(s.place?.fromPost) ? posts[s.place!.fromPost]! : s,
+    }.toList();
     return ListView.builder(
       padding: EdgeInsets.fromLTRB(side, 20, side, AppLayout.navClearance),
       physics: const BouncingScrollPhysics(),
-      itemCount: spots.length,
+      itemCount: entries.length,
       itemBuilder: (context, i) {
-        final spot = spots[i];
+        final entry = entries[i];
+        if (entry is ResourceModel) {
+          return _PostGroup(
+            key: ValueKey(entry.id),
+            post: entry,
+            spots: groups[entry.id]!,
+            me: _me,
+          ).entrance(context, index: 4 + i);
+        }
+        final spot = entry as MapSpot;
         final distance = spot.distanceFrom(_me);
         return Padding(
           padding: const EdgeInsets.only(bottom: 20),
@@ -355,6 +347,87 @@ class _LocationFeedScreenState extends ConsumerState<LocationFeedScreen> {
           ),
         ).entrance(context, index: 4 + i);
       },
+    );
+  }
+}
+
+/// A post and the places that came with it: one save, opened by a tap.
+class _PostGroup extends StatefulWidget {
+  final ResourceModel post;
+  final List<MapSpot> spots;
+  final LatLng? me;
+  const _PostGroup(
+      {super.key, required this.post, required this.spots, required this.me});
+
+  @override
+  State<_PostGroup> createState() => _PostGroupState();
+}
+
+class _PostGroupState extends State<_PostGroup> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final near = widget.spots.first.distanceFrom(widget.me);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Pressable(
+            onTap: () => setState(() => _open = !_open),
+            radius: AppRadius.control,
+            selected: _open,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  ResourceThumb(resource: widget.post),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.post.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.bodyStrong,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          [
+                            '${widget.spots.length} places',
+                            if (near != null) 'nearest ${distanceLabel(near)}',
+                          ].join('  \u00b7  '),
+                          style: AppText.label,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  AnimatedRotation(
+                    turns: _open ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: const Icon(CupertinoIcons.chevron_down,
+                        size: 18, color: AppColors.inkMuted),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_open)
+            Padding(
+              padding: const EdgeInsets.only(left: 20),
+              child: Column(
+                children: [
+                  for (final s in widget.spots)
+                    _PlaceRow(place: s.place!, named: true),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -406,49 +479,60 @@ class _Pin extends StatelessWidget {
 
 class _PlaceRow extends StatelessWidget {
   final PlaceModel place;
-  const _PlaceRow({required this.place});
+
+  /// Shows its name, when nothing above it does.
+  final bool named;
+  const _PlaceRow({required this.place, this.named = false});
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
-      onTap: () => Navigator.push(
-        context,
-        CupertinoPageRoute<void>(
-            builder: (_) => PlaceDetailScreen(placeId: place.id)),
-      ),
-      radius: AppRadius.control,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(AppRadius.thumb),
-              child: SizedBox.square(
-                dimension: 60,
-                child: NetImage(
-                  url: place.imageUrl,
-                  icon: place.categoryVectorIcon,
-                  tone: AppColors.mint,
+    return GrowTap(
+      radius: AppRadius.thumb,
+      page: (_) => PlaceDetailScreen(placeId: place.id),
+      builder: (context, photo, open) => Pressable(
+        onTap: open,
+        radius: AppRadius.control,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            children: [
+              ClipRRect(
+                key: photo,
+                borderRadius: BorderRadius.circular(AppRadius.thumb),
+                child: SizedBox.square(
+                  dimension: 60,
+                  child: NetImage(
+                    url: place.imageUrl,
+                    icon: place.categoryVectorIcon,
+                    tone: AppColors.placeTone(place.category),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Saved in Explore', style: AppText.bodyStrong),
-                  const SizedBox(height: 3),
-                  Text(
-                    place.address,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.label,
-                  ),
-                ],
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      named
+                          ? place.name
+                          : place.fromPost == null
+                              ? 'Saved in Explore'
+                              : 'Saved from a post',
+                      style: AppText.bodyStrong,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      place.address,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.label,
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

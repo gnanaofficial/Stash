@@ -321,7 +321,8 @@ LinkPreviewData previewFromPage(String url, PageInfo info) {
       : '${String.fromCharCodes(text.runes.take(max)).trimRight()}...';
   return LinkPreviewData(
     title: clip(title, 120),
-    description: clip(description, 1000),
+    // Instagram's own limit: lists of places need the whole caption.
+    description: clip(description, 2300),
     thumbnailUrl: isWebLink(info.image) ? info.image : '',
     source: ResourceModel.detectSource(url),
     type: ResourceModel.detectType(url),

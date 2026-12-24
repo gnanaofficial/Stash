@@ -35,6 +35,11 @@ kotlin {
     }
 }
 
+dependencies {
+    // Already in the app through geolocator; the same version adds nothing.
+    implementation("com.google.android.gms:play-services-location:21.2.0")
+}
+
 flutter {
     source = "../.."
 }

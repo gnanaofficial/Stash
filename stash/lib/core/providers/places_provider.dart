@@ -32,6 +32,38 @@ class PlacesNotifier extends Notifier<List<PlaceModel>> {
     _reload();
   }
 
+  /// Saves several places, linked to the post that named them if there is one.
+  void saveAll(Iterable<PlaceModel> places, [String? resourceId]) {
+    for (final found in places) {
+      final place = _box.get(found.id) ?? found;
+      // One saved on its own before stays on its own.
+      if (!place.isSaved) place.fromPost = resourceId;
+      place
+        ..isSaved = true
+        ..linkedResourceIds = {
+          ...place.linkedResourceIds,
+          if (resourceId != null) resourceId,
+        }.toList();
+      _box.put(place.id, place);
+    }
+    _reload();
+  }
+
+  /// Takes away the places that came with a post, and returns them for Undo.
+  List<PlaceModel> removeFrom(String resourceId) {
+    final gone = _box.values.where((p) => p.fromPost == resourceId).toList();
+    if (gone.isEmpty) return gone;
+    _box.deleteAll(gone.map((p) => p.id).toList());
+    _reload();
+    return gone;
+  }
+
+  void putBack(List<PlaceModel> places) {
+    if (places.isEmpty) return;
+    _box.putAll({for (final p in places) p.id: p});
+    _reload();
+  }
+
   void _reload() => state = _box.values.toList();
 
   void toggleSaved(String id) {

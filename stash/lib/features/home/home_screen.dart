@@ -6,6 +6,7 @@ import 'package:hive/hive.dart';
 import '../../core/models/resource.dart';
 import '../../core/providers/admin_provider.dart';
 import '../../core/providers/app_providers.dart';
+import '../../core/services/haptics.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
@@ -46,10 +47,22 @@ class _HomeScreenState extends State<HomeScreen> {
     NavItem(CupertinoIcons.map_fill, 'Explore'),
   ];
 
-  void _show(int tab) => setState(() {
-        _opened.add(tab);
-        _selectedTab = tab;
-      });
+  static const _chat = 1;
+
+  void _show(int tab) {
+    if (tab != _selectedTab) Haptics.tick();
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _opened.add(tab);
+      _selectedTab = tab;
+    });
+  }
+
+  @override
+  void dispose() {
+    noticeLift = 96;
+    super.dispose();
+  }
 
   DateTime? _askedToLeave;
 
@@ -74,6 +87,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final inset = MediaQuery.viewPaddingOf(context).bottom;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    noticeLift = _selectedTab == _chat ? 164 : 96;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.dark.copyWith(
         statusBarColor: Colors.transparent,
@@ -91,49 +105,49 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: IndexedStack(
                   index: _selectedTab,
                   children: [
-                    for (final (i, tab) in const [
-                      _HomeTab(),
-                      AiAssistantScreen(),
-                      VaultTab(),
-                      LocationFeedScreen(),
-                      ExploreScreen(),
+                    for (final (i, tab) in [
+                      const _HomeTab(),
+                      // Clears the menu, which hides while typing.
+                      AiAssistantScreen(below: keyboardOpen ? 12 : 92),
+                      const VaultTab(),
+                      const LocationFeedScreen(),
+                      const ExploreScreen(),
                     ].indexed)
                       // Animations on hidden tabs rest instead of using battery.
                       TickerMode(
                         enabled: i == _selectedTab,
-                        // Only the open tab may lend pictures to page changes.
-                        child: HeroMode(
-                          enabled: i == _selectedTab,
-                          child: TabReveal(
-                            active: i == _selectedTab,
-                            child: _opened.contains(i)
-                                ? tab
-                                : const SizedBox.shrink(),
-                          ),
+                        child: TabReveal(
+                          active: i == _selectedTab,
+                          child: _opened.contains(i)
+                              ? tab
+                              : const SizedBox.shrink(),
                         ),
                       ),
                   ],
                 ),
               ),
-              // Content fades out underneath the nav instead of colliding with it.
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 112 + inset,
-                child: const IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0x00F0F1ED), AppColors.canvas],
-                        stops: [0, 0.75],
+              // Content fades out underneath the menu instead of colliding
+              // with it. Not over the chat, whose text box ends above it, nor
+              // over whatever sits on the keyboard.
+              if (!keyboardOpen && _selectedTab != _chat)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: 112 + inset,
+                  child: const IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x00F0F1ED), AppColors.canvas],
+                          stops: [0, 0.75],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
               if (!keyboardOpen)
                 Positioned(
                   left: 16,
@@ -147,7 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       selected: _selectedTab,
                       onSelected: _show,
                     ),
-                  ),
+                  ).entrance(context),
                 ),
             ],
           ),

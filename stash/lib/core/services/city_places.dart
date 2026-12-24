@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'package:geolocator/geolocator.dart' show Geolocator;
 import 'package:http/http.dart' as http;
 import '../models/place.dart';
+import 'place_finder.dart';
 
 class City {
   final String name;
@@ -67,9 +69,14 @@ typedef CityNamer = Future<(String, String)?> Function(
 /// Real places from OpenStreetMap (through Photon) and Wikipedia. Both are
 /// free, need no key, and carry no ratings or prices, so none are shown.
 class CityPlaces {
-  CityPlaces({http.Client? client, this.nameCity})
-      : _client = client ?? http.Client();
+  CityPlaces({
+    http.Client? client,
+    this.nameCity,
+    this.pause = const Duration(milliseconds: 1500),
+  }) : _client = client ?? http.Client();
   final http.Client _client;
+
+  final Duration pause;
 
   /// The phone's own address lookup, the most reliable at naming cities.
   final CityNamer? nameCity;
@@ -91,9 +98,15 @@ class CityPlaces {
   };
 
   Future<dynamic> _get(Uri url) async {
-    final response = await _client
+    Future<http.Response> ask() => _client
         .get(url, headers: _headers)
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 10));
+    var response = await ask();
+    // The free map asks for a short pause after a few quick questions.
+    for (var i = 1; i < 3 && {429, 503}.contains(response.statusCode); i++) {
+      await Future<void>.delayed(pause * i);
+      response = await ask();
+    }
     if (response.statusCode != 200) {
       throw http.ClientException('${response.statusCode}', url);
     }
@@ -137,9 +150,81 @@ class CityPlaces {
     return found == null ? null : here(found.name, found.region);
   }
 
-  /// Everything worth showing in [city], best mix first. Fails only when no
-  /// source answered at all.
-  Future<List<PlaceModel>> load(City city) async {
+  /// The place called [name] in or around [near]. With an [area] the nearest
+  /// branch is chosen, or the area itself when the map lacks the place. Null
+  /// when nothing fits: a missing pin is better than a wrong one.
+  Future<PlaceModel?> named(String name, City near,
+      {String area = '',
+      String kind = 'experience',
+      double within = 150000}) async {
+    double from((double, double) a, Map<dynamic, dynamic> f) =>
+        Geolocator.distanceBetween(a.$1, a.$2, _lat(f), _lng(f));
+    Future<List<Map<dynamic, dynamic>>> find(String q, (double, double) at,
+            [Map<String, dynamic> more = const {}]) async =>
+        [
+          for (final f in (await _get(Uri.https('photon.komoot.io', '/api/', {
+                'q': q,
+                'lat': '${at.$1}',
+                'lon': '${at.$2}',
+                'limit': '10',
+                'lang': 'en',
+                ...more,
+              })))['features'] as List? ??
+              const [])
+            if (sameName(q, '${f['properties']['name'] ?? ''}') &&
+                from((near.latitude, near.longitude), f as Map) < within)
+              f,
+        ];
+
+    final centre = (near.latitude, near.longitude);
+    final part = area.isEmpty
+        ? null
+        : (await find(area, centre, {
+            'layer': ['district', 'locality'],
+          }))
+            .where((f) => f['properties']['osm_key'] == 'place')
+            .firstOrNull;
+    final at = part == null ? centre : (_lat(part), _lng(part));
+    final found = (await find(name, at, {
+      // Look around the area first, not all over the city.
+      if (part != null) ...{'zoom': '15', 'location_bias_scale': '0.1'},
+    }))
+        .where((f) => !const {'railway', 'highway', 'landuse', 'boundary'}
+            .contains(f['properties']['osm_key']))
+        .toList();
+    if (part != null) {
+      found.sort((a, b) => from(at, a).compareTo(from(at, b)));
+    }
+    final best = found.firstOrNull;
+    // Another branch across town is not the one that was named.
+    if (best != null && (part == null || from(at, best) < 5000)) {
+      final p = best['properties'] as Map;
+      final tag = '${p['osm_key']}:${p['osm_value']}';
+      final known =
+          _kinds.entries.where((e) => e.value.contains(tag)).firstOrNull?.key;
+      return parsePhoton({
+        'features': [best]
+      }, known ?? kind, near)
+          .firstOrNull;
+    }
+    if (part == null) return null;
+    return PlaceModel(
+      id: 'rough_${'$name ${near.name}'.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '_')}',
+      name: name,
+      category: kind,
+      city: near.name,
+      address: '${part['properties']['name']}',
+      latitude: at.$1,
+      longitude: at.$2,
+      priceLevel: '',
+      rating: 0,
+    );
+  }
+
+  /// Everything worth showing in [city], best mix first, or only its [sights]. Fails only when no source answered at all, and calls
+  /// [onGap] when some did not.
+  Future<List<PlaceModel>> load(City city,
+      {bool sights = false, void Function()? onGap}) async {
     Object? failure;
     var answered = false;
     Future<List<PlaceModel>> attempt(Future<List<PlaceModel>> work) async {
@@ -149,14 +234,18 @@ class CityPlaces {
         return places;
       } catch (e) {
         failure = e;
+        onGap?.call();
         return const [];
       }
     }
 
     final results = await Future.wait([
       attempt(_sights(city)),
-      for (final MapEntry(key: kind, value: tags) in _kinds.entries)
-        attempt(_nearby(city, kind, tags)),
+      for (final (i, MapEntry(key: kind, value: tags))
+          in _kinds.entries.where((_) => !sights).indexed)
+        // All at once is too many questions for the free map.
+        attempt(Future<void>.delayed(pause * i * 0.3)
+            .then((_) => _nearby(city, kind, tags))),
     ]);
     if (!answered) throw failure!;
     return mixPlaces(results);
@@ -186,7 +275,7 @@ class CityPlaces {
           '${city.longitude.toStringAsFixed(2)}',
       'ggsradius': '10000',
       'ggslimit': '50',
-      'prop': 'pageimages|coordinates|description',
+      'prop': 'pageimages|coordinates|description|info',
       'piprop': 'thumbnail',
       'pithumbsize': '640',
       'pilimit': '50',
@@ -194,6 +283,47 @@ class CityPlaces {
     }));
     return parseWikipedia(data, city);
   }
+}
+
+double _lat(Map<dynamic, dynamic> f) =>
+    (f['geometry']['coordinates'][1] as num).toDouble();
+double _lng(Map<dynamic, dynamic> f) =>
+    (f['geometry']['coordinates'][0] as num).toDouble();
+
+const _commonWords = {
+  'the', 'cafe', 'caf\u00e9', 'coffee', 'restaurant', 'hotel', 'house', //
+  'bar', 'shop', 'and', 'park', 'temple', 'beach', 'bakery', 'roasters',
+};
+
+/// Whether the map's [found] is the [wanted] place, spelled a little
+/// differently perhaps. "Blue Cafe" is not "Red Cafe".
+bool sameName(String wanted, String found) {
+  Set<String> words(String text) => text
+      .toLowerCase()
+      .replaceAll(RegExp("['\u2019]"), '')
+      .split(RegExp(r'[^\p{L}\p{N}\p{M}]+', unicode: true))
+      .where((w) => w.isNotEmpty)
+      .toSet();
+  final want = words(wanted);
+  final own = want.difference(_commonWords);
+  final needed = own.isEmpty ? want : own;
+  final has = words(found);
+  final joined = has.join();
+  final hits = needed
+      .where((w) => has.contains(w) || w.length > 3 && joined.contains(w));
+  return needed.isNotEmpty && hits.length * 3 >= needed.length * 2;
+}
+
+/// The full name of a city someone typed, such as "hyd".
+String cityName(String typed) {
+  final text = typed.trim();
+  return _nicknames[text.toLowerCase()] ??
+      cityIn(text) ??
+      text
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .map((w) => w[0].toUpperCase() + w.substring(1))
+          .join(' ');
 }
 
 List<City> parseCities(dynamic data) {
@@ -299,12 +429,17 @@ final _notAPlace = RegExp(
   r'school|college|universit|institut|hospital|railway|metro station|bus |'
   r'airport|company|agency|authority|commission|office|headquarters|court\b|'
   r'state of|presidency|siege|battle|war\b|festival|newspaper|channel|people|'
-  r'politician|bank\b|road|route|language|organi[sz]ation|constitutional|division',
+  r'politician|bank\b|road|route|river\b|region\b|language|organi[sz]ation|constitutional|division|establishment|'
+  r'protests?|movement|riots?|attacks?|bombings?|assassination|disaster|'
+  r'accident|pollution|election|massacre|\b(18|19|20)\d\d\b',
   caseSensitive: false,
 );
 
+/// The best known first: famous places have long articles.
 List<PlaceModel> parseWikipedia(dynamic data, City city) => [
-      for (final p in (data['query']?['pages'] as List? ?? const []))
+      for (final p in [...(data['query']?['pages'] as List? ?? const [])]..sort(
+          (a, b) =>
+              ((b['length'] ?? 0) as int).compareTo((a['length'] ?? 0) as int)))
         if (p['thumbnail'] != null &&
             p['coordinates'] != null &&
             p['description'] != null &&
@@ -317,7 +452,11 @@ List<PlaceModel> parseWikipedia(dynamic data, City city) => [
             id: 'wiki_${p['pageid']}',
             name: (p['title'] as String)
                 .replaceFirst(RegExp(r',.*$| \(.*\)$'), ''),
-            category: 'experience',
+            category:
+                RegExp(r'\b(restaurant|caf[eé]|eatery)\b', caseSensitive: false)
+                        .hasMatch('${p['title']} ${p['description']}')
+                    ? 'food'
+                    : 'experience',
             city: city.name,
             address: p['description'] as String,
             latitude: (p['coordinates'][0]['lat'] as num).toDouble(),

@@ -8,8 +8,10 @@ import '../../core/providers/admin_provider.dart';
 import '../../core/providers/explore_provider.dart';
 import '../../core/providers/places_provider.dart';
 import '../../core/services/city_places.dart';
+import '../../core/services/haptics.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
+import '../../core/theme/grow_route.dart';
 import '../../core/theme/resource_components.dart';
 import '../admin/admin_sheets.dart';
 import 'city_sheet.dart';
@@ -365,20 +367,6 @@ class _Loading extends StatelessWidget {
   }
 }
 
-Color _placeTone(PlaceModel place) => switch (place.category.toLowerCase()) {
-      'cafe' => AppColors.amber,
-      'food' => AppColors.coral,
-      'shopping' => AppColors.pink,
-      'hotel' => AppColors.sky,
-      _ => AppColors.mint,
-    };
-
-void _openPlace(BuildContext context, PlaceModel place) => Navigator.push(
-      context,
-      CupertinoPageRoute(
-          builder: (_) => PlaceDetailScreen(placeId: place.id, found: place)),
-    );
-
 class _PlaceLine extends StatelessWidget {
   final PlaceModel place;
   const _PlaceLine({required this.place});
@@ -405,36 +393,36 @@ class _PlaceCard extends ConsumerWidget {
     return Stack(
       children: [
         Positioned.fill(
-          child: Pressable(
-            onTap: () => _openPlace(context, place),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  // Grows into the photo at the top of the place's page.
-                  child: Hero(
-                    tag: 'place-${place.id}',
+          child: GrowTap(
+            page: (_) => PlaceDetailScreen(placeId: place.id, found: place),
+            builder: (context, photo, open) => Pressable(
+              onTap: open,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
                     child: ClipRRect(
+                      key: photo,
                       borderRadius: BorderRadius.circular(AppRadius.card),
                       child: NetImage(
                         url: place.imageUrl,
                         icon: place.categoryVectorIcon,
-                        tone: _placeTone(place),
+                        tone: AppColors.placeTone(place.category),
                         iconSize: 34,
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  place.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.bodyStrong,
-                ),
-                const SizedBox(height: 3),
-                _PlaceLine(place: place),
-              ],
+                  const SizedBox(height: 10),
+                  Text(
+                    place.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.bodyStrong,
+                  ),
+                  const SizedBox(height: 3),
+                  _PlaceLine(place: place),
+                ],
+              ),
             ),
           ),
         ),
@@ -448,6 +436,7 @@ class _PlaceCard extends ConsumerWidget {
             label:
                 place.isSaved ? 'Unsave ${place.name}' : 'Save ${place.name}',
             foreground: place.isSaved ? AppColors.danger : AppColors.ink,
+            feel: Haptics.firm,
             onTap: () {
               ref.read(placesProvider.notifier)
                 ..remember(place)
@@ -466,44 +455,49 @@ class _SavedPlaceTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Pressable(
-      onTap: () => _openPlace(context, place),
-      radius: AppRadius.control,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(AppRadius.thumb),
-              child: SizedBox.square(
-                dimension: 60,
-                child: NetImage(
-                  url: place.imageUrl,
-                  icon: place.categoryVectorIcon,
-                  tone: _placeTone(place),
+    return GrowTap(
+      radius: AppRadius.thumb,
+      page: (_) => PlaceDetailScreen(placeId: place.id, found: place),
+      builder: (context, photo, open) => Pressable(
+        onTap: open,
+        radius: AppRadius.control,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              ClipRRect(
+                key: photo,
+                borderRadius: BorderRadius.circular(AppRadius.thumb),
+                child: SizedBox.square(
+                  dimension: 60,
+                  child: NetImage(
+                    url: place.imageUrl,
+                    icon: place.categoryVectorIcon,
+                    tone: AppColors.placeTone(place.category),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    place.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.bodyStrong,
-                  ),
-                  const SizedBox(height: 3),
-                  _PlaceLine(place: place),
-                ],
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      place.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.bodyStrong,
+                    ),
+                    const SizedBox(height: 3),
+                    _PlaceLine(place: place),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            const Icon(CupertinoIcons.chevron_right,
-                color: AppColors.inkFaint, size: 16),
-          ],
+              const SizedBox(width: 8),
+              const Icon(CupertinoIcons.chevron_right,
+                  color: AppColors.inkFaint, size: 16),
+            ],
+          ),
         ),
       ),
     );
