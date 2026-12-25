@@ -10,6 +10,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        PhoneBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         nearby = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stash/nearby").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {

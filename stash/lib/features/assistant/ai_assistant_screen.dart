@@ -50,6 +50,9 @@ class ChatMessage {
 /// Kept while the app is open, so leaving the chat does not clear it.
 final chatHistoryProvider = Provider((_) => <ChatMessage>[]);
 
+/// A question another page wants asked in the chat.
+final chatAskProvider = StateProvider<String?>((_) => null);
+
 class AiAssistantScreen extends ConsumerStatefulWidget {
   /// Space kept free under the text box.
   final double below;
@@ -93,6 +96,20 @@ class _AiAssistantScreenState extends ConsumerState<AiAssistantScreen> {
       );
 
   final _newest = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(chatAskProvider, (_, question) {
+      if (question == null) return;
+      // After this frame: the page may only just be opening.
+      Future.microtask(() {
+        if (!mounted) return;
+        ref.read(chatAskProvider.notifier).state = null;
+        _sendMessage(question);
+      });
+    }, fireImmediately: true);
+  }
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {

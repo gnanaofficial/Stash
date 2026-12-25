@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoSwitch;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hive/hive.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:stash/core/models/collection.dart';
 import 'package:stash/core/models/place.dart';
 import 'package:stash/core/models/resource.dart';
@@ -15,7 +17,9 @@ import 'package:stash/core/providers/explore_provider.dart';
 import 'package:stash/core/providers/shared_provider.dart';
 import 'package:stash/core/services/city_places.dart';
 import 'package:stash/core/services/place_finder.dart';
+import 'package:stash/core/services/phone.dart';
 import 'package:stash/core/services/prefs.dart';
+import 'package:stash/core/services/recipe.dart';
 import 'package:stash/core/services/reel_places.dart';
 import 'package:stash/core/theme/app_theme.dart';
 import 'package:stash/core/theme/components.dart';
@@ -30,7 +34,10 @@ import 'package:stash/features/auth/splash.dart';
 import 'package:stash/features/collection/collection_screen.dart';
 import 'package:stash/features/explore/city_sheet.dart';
 import 'package:stash/features/explore/place_detail_screen.dart';
+import 'package:stash/features/cook/cook_screen.dart';
 import 'package:stash/features/explore/post_places_sheet.dart';
+import 'package:stash/features/explore/screenshot_sheet.dart';
+import 'package:stash/features/explore/surprise_sheet.dart';
 import 'package:stash/features/home/home_screen.dart';
 import 'package:stash/features/home/vault_tab.dart';
 import 'package:stash/features/home/widgets/collection_sheet.dart';
@@ -41,6 +48,9 @@ import 'package:stash/features/profile/profile_screen.dart';
 import 'package:stash/features/search/search_screen.dart';
 import 'package:stash/features/shared/shared_screen.dart';
 import 'package:stash/features/shared/shared_sheets.dart';
+import 'package:stash/features/shared/swipe_screen.dart';
+import 'package:stash/features/story/story_painter.dart';
+import 'package:stash/features/story/story_screen.dart';
 
 /// Every screen must lay out without overflow on a small phone, a phone with
 /// large text, and a tablet. Any overflow fails the test.
@@ -99,6 +109,12 @@ void main() {
     'add_shared': const _SheetHost(AddToSharedSheet('goa')),
     'share_item': _SheetHost(ShareItemSheet(_listPost)),
     'people': const _SheetHost(PeopleSheet('goa')),
+    'swipe': const SwipeScreen(id: 'goa'),
+    'swipe_done': const SwipeScreen(id: 'new'),
+    'cook': CookScreen(title: 'Chicken biryani for a crowd', recipe: _recipe),
+    'story': const StoryScreen(_story),
+    'surprise': const _SheetHost(SurpriseSheet()),
+    'screenshot': _SheetHost(ScreenshotSheet(File('missing.png'))),
   };
   testWidgets('a few words are enough to file a hidden Instagram reel',
       (tester) async {
@@ -488,6 +504,143 @@ void main() {
     expect(find.text('3 places'), findsOneWidget);
   });
 
+  testWidgets('a screenshot becomes places on the map', (tester) async {
+    await _pump(tester, _SheetHost(ScreenshotSheet(File('missing.png'))),
+        const Size(412, 892), 1);
+    await _settle(tester, '');
+    expect(find.text('The Rameshwaram Cafe, Indiranagar\nAraku Coffee'),
+        findsOneWidget);
+    // The person fixes what was misread.
+    await tester.enterText(
+        find.byType(EditableText).first, 'Araku Coffee\nDyu Art Cafe');
+    await tester.tap(find.text('Find them on the map'));
+    await _settle(tester, '');
+    expect(find.text('2 places'), findsOneWidget);
+    expect(find.text('Save 2 places'), findsOneWidget);
+  });
+
+  testWidgets('shaking the phone picks a place, unless switched off',
+      (tester) async {
+    final phone = FakePhone();
+    await _pump(tester, const HomeScreen(), const Size(412, 892), 1,
+        phone: phone);
+    await _settle(tester, '');
+    unawaited(Prefs.set(Prefs.noShake, true));
+    phone.shaken.add(null);
+    await _settle(tester, '');
+    expect(find.byType(SurpriseSheet), findsNothing);
+    unawaited(Prefs.set(Prefs.noShake, false));
+    phone.shaken.add(null);
+    await tester.pump(const Duration(milliseconds: 300));
+    phone.shaken.add(null); // one at a time
+    await _settle(tester, '');
+    await _settle(tester, '');
+    expect(find.byType(SurpriseSheet), findsOneWidget);
+    expect(find.text('Go here!'), findsOneWidget);
+    expect(find.text('Take me there'), findsOneWidget);
+  });
+
+  testWidgets('Plan my day on Home asks the assistant', (tester) async {
+    _forgetCities();
+    await _pump(tester, const HomeScreen(), const Size(412, 892), 1);
+    await _settle(tester, '');
+    await tester.tap(find.text('Plan my day').first);
+    await _settle(tester, '');
+    expect(find.text('Assistant'), findsWidgets);
+    expect(find.text('Plan my day'), findsWidgets);
+    expect(find.textContaining('Check opening hours'), findsOneWidget);
+  });
+
+  testWidgets('cooks step by step, with a timer that keeps running',
+      (tester) async {
+    final phone = FakePhone();
+    await _pump(tester, CookScreen(title: 'Biryani', recipe: _recipe),
+        const Size(412, 892), 1,
+        phone: phone);
+    await _settle(tester, '');
+    expect(phone.awake, isTrue);
+    await tester.tap(find.text('1 kg chicken'));
+    await tester.tap(find.text('Start cooking'));
+    await _settle(tester, '');
+    await tester.tap(find.text('Next step'));
+    await _settle(tester, '');
+    expect(find.text('Step 2 of 3'), findsOneWidget);
+    await tester.tap(find.text('Start 02:00 timer'));
+    await tester.tap(find.text('Next step'));
+    await _settle(tester, '');
+    expect(find.textContaining('Step 2: 0'), findsOneWidget);
+    expect(find.text('Done, enjoy!'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    expect(phone.awake, isFalse);
+  });
+
+  testWidgets('swiping votes, passes, and celebrates a match', (tester) async {
+    final api = FakeSharedApi();
+    unawaited(Hive.box<dynamic>('app').delete('passed/goa'));
+    await _pump(tester, const SwipeScreen(id: 'goa'), const Size(412, 892), 1,
+        shared: api);
+    await _settle(tester, '');
+    // The page itself does not load; the trip does that before.
+    final container = ProviderScope.containerOf(
+        tester.element(find.byType(SwipeScreen)),
+        listen: false);
+    unawaited(container.read(sharedProvider.notifier).refresh());
+    await _settle(tester, '');
+    Set<String> votes(String id) => {
+          for (final i in api.rows.first['shared_items'] as List)
+            if (i['id'] == id)
+              for (final v in i['shared_votes'] as List) v['user_id'] as String,
+        };
+    expect(find.text('3 to go'), findsOneWidget);
+
+    // A small pull springs back.
+    await tester.drag(
+        find.textContaining('Thalassa').last, const Offset(40, 0));
+    await _settle(tester, '');
+    expect(find.text('3 to go'), findsOneWidget);
+
+    // Ravi and the other friend want Thalassa already: a match.
+    await tester.drag(
+        find.textContaining('Thalassa').last, const Offset(260, 0));
+    await _settle(tester, '');
+    await _settle(tester, '');
+    expect(votes('ii'), {'b', 'c', 'me'});
+    expect(find.text('It\'s a match!'), findsOneWidget);
+    await tester.tap(find.text('Keep going'));
+    await _settle(tester, '');
+
+    await tester.drag(find.text('Artjuna').last, const Offset(-260, 0));
+    await _settle(tester, '');
+    expect(votes('i'), {'b'});
+    expect(find.text('1 to go'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('I want this'));
+    await _settle(tester, '');
+    expect(votes('iii'), {'me'});
+    expect(find.text('It\'s a match!'), findsNothing);
+    expect(find.text('You voted on everything'), findsOneWidget);
+    await tester.tap(find.text('Show skipped again'));
+    await _settle(tester, '');
+    expect(find.text('1 to go'), findsOneWidget);
+  });
+
+  testWidgets('every moment of a story can be drawn', (tester) async {
+    await tester.runAsync(() async {
+      for (final t in [0.0, 0.1, 0.35, 0.6, 0.85, 1.0]) {
+        final frame = await storyFrame(_story, const [null, null, null], t, 2);
+        expect((frame.width, frame.height), (720, 1280));
+        frame.dispose();
+      }
+      // One stop, or two in the same spot, must not divide by zero.
+      const here = StoryStop('A', LatLng(15, 73));
+      for (final stops in [
+        [here],
+        [here, here]
+      ]) {
+        (await storyFrame(TripStory('x', stops), const [], 1, 1)).dispose();
+      }
+    });
+  });
+
   group('shared collections', () {
     test('finds the code in a whole invitation', () {
       final trip = SharedCollection.fromRow(FakeSharedApi().rows.first);
@@ -623,10 +776,7 @@ void main() {
 
   testWidgets('plans a city with nothing saved, and remembers it',
       (tester) async {
-    // Sample cities other tests left behind have no sights.
-    final app = Hive.box<dynamic>('app');
-    unawaited(app.deleteAll(
-        app.keys.where((k) => '$k'.startsWith('explore/')).toList()));
+    _forgetCities();
     await _pump(tester, const AiAssistantScreen(), const Size(412, 892), 1);
     await _settle(tester, '');
     Future<void> say(String text) async {
@@ -775,7 +925,7 @@ void main() {
 }
 
 Future<void> _pump(WidgetTester tester, Widget screen, Size size, double scale,
-    {AdminApi? api, SharedApi? shared}) async {
+    {AdminApi? api, SharedApi? shared, Phone? phone}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   tester.platformDispatcher.textScaleFactorTestValue = scale;
@@ -787,6 +937,7 @@ Future<void> _pump(WidgetTester tester, Widget screen, Size size, double scale,
       cityPlacesProvider.overrideWithValue(_FakePlaces()),
       adminApiProvider.overrideWithValue(api ?? FakeAdminApi()),
       sharedApiProvider.overrideWithValue(shared ?? FakeSharedApi()),
+      phoneProvider.overrideWithValue(phone ?? FakePhone()),
       geocoderProvider.overrideWithValue((_) async => (13.63, 79.42)),
     ],
     child: MaterialApp(
@@ -798,6 +949,13 @@ Future<void> _pump(WidgetTester tester, Widget screen, Size size, double scale,
   ));
 }
 
+/// Sample cities other tests left behind have no sights.
+void _forgetCities() {
+  final app = Hive.box<dynamic>('app');
+  unawaited(app.deleteAll(
+      app.keys.where((k) => '$k'.startsWith('explore/')).toList()));
+}
+
 Future<void> _settle(WidgetTester tester, String name) async {
   for (var i = 0; i < 12; i++) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -806,6 +964,37 @@ Future<void> _settle(WidgetTester tester, String name) async {
 }
 
 Future<void> shoot(WidgetTester tester, String name) async {}
+
+final _recipe = readRecipe('Ingredients:\n1 kg chicken\n2 cups basmati rice, '
+    'washed and soaked for a while\nMethod:\n1. Marinate the chicken with '
+    'yoghurt and spices for 1 hour\n2. Boil the rice for 2 minutes\n'
+    '3. Layer everything and cook')!;
+const _story = TripStory('Goa with the whole college group', [
+  StoryStop('Artjuna', LatLng(15.58, 73.74)),
+  StoryStop('Thalassa, the one with the sunset', LatLng(15.61, 73.73)),
+  StoryStop('Chapora Fort', LatLng(15.60, 73.76)),
+]);
+
+/// A phone that hears shakes and reads the same screenshot every time.
+class FakePhone extends Phone {
+  final shaken = StreamController<void>.broadcast(sync: true);
+  final frames = <int>[];
+  bool awake = false;
+  int dings = 0;
+  bool videoWorks = true;
+
+  @override
+  bool get supported => true;
+  @override
+  Stream<void> get shakes => shaken.stream;
+  @override
+  Future<String> readText(File picture) async =>
+      'Best cafes in Bengaluru\n1. The Rameshwaram Cafe, Indiranagar\n2. Araku Coffee';
+  @override
+  Future<void> keepAwake(bool on) async => awake = on;
+  @override
+  Future<void> ding() async => dings++;
+}
 
 /// Behaves like the server: 'me' owns one trip and is a guest in another.
 class FakeSharedApi extends SharedApi {

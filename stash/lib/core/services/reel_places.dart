@@ -67,9 +67,12 @@ final _bulleted = RegExp(
 
 /// Reads a numbered, pinned or bulleted list of places out of [text].
 /// [context] is everything known about the post, to tell which city it is.
-List<ListedPlace> listedPlaces(String text, {String? context}) {
+/// With [fallback] the text is known to be about places, and that is the city
+/// when none is named.
+List<ListedPlace> listedPlaces(String text,
+    {String? context, String? fallback}) {
   final whole = context ?? text;
-  if (_recipe.hasMatch(whole)) return const [];
+  if (fallback == null && _recipe.hasMatch(whole)) return const [];
   // Some sites join the whole caption into one line.
   final lines = text
       .replaceAllMapped(
@@ -86,7 +89,10 @@ List<ListedPlace> listedPlaces(String text, {String? context}) {
   if (items.length < 2) items = _marked(lines, _pinned);
   final pinned = items.length > 1 && _pinned.hasMatch(lines[items.first.$1]);
   if (items.length < 2) items = _marked(lines, _bulleted);
-  if (items.length < 2 || !pinned && !_about.hasMatch(whole)) return const [];
+  if (items.length < 2 ||
+      fallback == null && !pinned && !_about.hasMatch(whole)) {
+    return const [];
+  }
 
   // The city comes from the rest of the post: a list of towns names many.
   final listed = {for (final item in items) item.$2.trim()};
@@ -108,11 +114,62 @@ List<ListedPlace> listedPlaces(String text, {String? context}) {
       if (below != null) area = _split(below).$1;
     }
     final city = cityIn(area);
-    final where = city ?? region ?? cityIn(line);
+    final where = city ?? region ?? cityIn(line) ?? fallback;
     if (where == null || !seen.add(name.toLowerCase())) continue;
     found.add(ListedPlace(name, where, area: city == null ? area : ''));
   }
   return found.take(20).toList();
+}
+
+/// Words every app draws around its content.
+final _screenWords = RegExp(
+  r'^(like|likes|reply|replies|follow|following|followers|share|save|saved|send|message|messages|'
+  r'comments?|add a comment|directions|call|website|overview|reviews?|photos?|menu|about|open|opens|'
+  r'closed|closes|search|home|today|yesterday|online|typing|instagram|reels?|whatsapp|youtube|'
+  r'google|maps|view|views|more|see|sponsored|original audio|start|order|book|updates|nearby|'
+  r'results?|filters?|top rated|rating|price|sort|back|done|edit|copy|forwarded|liked by)\b',
+  caseSensitive: false,
+);
+
+/// Names worth checking in the words of a screenshot, and the city they are
+/// probably in. A person looks them over before anything is searched.
+({List<String> names, String? city}) namesInScreenshot(String text) {
+  final city = cityIn(text) ?? _regionIn(text);
+  final listed = listedPlaces(text, fallback: city ?? '?');
+  if (listed.isNotEmpty) {
+    return (
+      names: [
+        for (final p in listed)
+          [p.name, if (p.area.isNotEmpty) p.area].join(', '),
+      ],
+      city: city,
+    );
+  }
+  final names = <String>{};
+  for (final line in text.split('\n')) {
+    final (name, area) = _split(line);
+    if (name.length < 4 ||
+        name.split(' ').length > 5 ||
+        name[0] == name[0].toLowerCase() ||
+        _screenWords.hasMatch(name) ||
+        RegExp(r'\d{2}|\b\d(\.\d)?\s*(k|m|km|min|stars?)\b',
+                caseSensitive: false)
+            .hasMatch(name) ||
+        isJustACity(name)) {
+      continue;
+    }
+    names.add([name, if (area.isNotEmpty) area].join(', '));
+  }
+  return (names: names.take(8).toList(), city: city);
+}
+
+/// One line somebody typed or corrected: "Cafe Bahar, Basheerbagh".
+ListedPlace? placeFromLine(String line, String city) {
+  final (name, area) = _split(line);
+  return name.isEmpty
+      ? null
+      : ListedPlace(name, cityIn(area) ?? city,
+          area: cityIn(area) == null ? area : '');
 }
 
 List<(int, String)> _marked(List<String> lines, RegExp mark) => [

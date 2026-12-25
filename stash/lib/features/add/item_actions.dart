@@ -8,9 +8,11 @@ import '../../core/providers/places_provider.dart';
 import '../../core/providers/shared_provider.dart';
 import '../../core/services/haptics.dart';
 import '../../core/services/link_intake.dart';
+import '../../core/services/recipe.dart';
 import '../../core/services/reel_places.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
+import '../../core/theme/resource_components.dart' show openRecipe;
 import '../browser/browser_screen.dart';
 import '../explore/post_places_sheet.dart';
 import '../shared/shared_sheets.dart';
@@ -173,6 +175,9 @@ void showItemActions(BuildContext context, ResourceModel item,
                   : ShareItemSheet(item),
             );
           }),
+          if (recipeIn(item) case final recipe?)
+            row(CupertinoIcons.flame, 'Cook this',
+                () => openRecipe(context, item, recipe)),
           if (placesInPost(item) case final listed?)
             row(CupertinoIcons.map, 'Show its ${listed.length} places',
                 () => showPostPlaces(context, item)),

@@ -35,7 +35,8 @@ bool showPostPlaces(BuildContext context, ResourceModel item) {
 
 /// Every place a post lists, put on a map one by one and ready to save.
 class PostPlacesSheet extends ConsumerStatefulWidget {
-  final ResourceModel item;
+  /// The post they came from; null for a screenshot.
+  final ResourceModel? item;
   final List<ListedPlace> listed;
   const PostPlacesSheet(this.item, this.listed, {super.key});
 
@@ -59,7 +60,7 @@ class _PostPlacesSheetState extends ConsumerState<PostPlacesSheet> {
   }
 
   Future<void> _look() async {
-    final post = '${widget.item.title} ${widget.item.description}';
+    final post = '${widget.item?.title} ${widget.item?.description}';
     try {
       while (_found.length < widget.listed.length) {
         final next = widget.listed[_found.length];
@@ -67,7 +68,9 @@ class _PostPlacesSheetState extends ConsumerState<PostPlacesSheet> {
         final mine = ref
             .read(placesProvider)
             .where((p) =>
-                p.fromPost == widget.item.id && sameName(next.name, p.name))
+                widget.item != null &&
+                p.fromPost == widget.item!.id &&
+                sameName(next.name, p.name))
             .firstOrNull;
         if (mine != null) {
           _found.add(mine);
@@ -103,7 +106,7 @@ class _PostPlacesSheetState extends ConsumerState<PostPlacesSheet> {
   }
 
   void _save(List<PlaceModel> chosen) {
-    ref.read(placesProvider.notifier).saveAll(chosen, widget.item.id);
+    ref.read(placesProvider.notifier).saveAll(chosen, widget.item?.id);
     Haptics.success();
     final app = Navigator.of(context, rootNavigator: true);
     showNotice(
@@ -133,9 +136,12 @@ class _PostPlacesSheetState extends ConsumerState<PostPlacesSheet> {
     ];
     final onMap = _found.nonNulls.length;
     return AppSheet(
-      title: widget.listed.length == 1
-          ? '1 place in this post'
-          : '${widget.listed.length} places in this post',
+      title: [
+        widget.listed.length == 1
+            ? '1 place'
+            : '${widget.listed.length} places',
+        if (widget.item != null) 'in this post',
+      ].join(' '),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -178,7 +184,7 @@ class _PostPlacesSheetState extends ConsumerState<PostPlacesSheet> {
               onMap == 0
                   ? 'The map does not have these. Tap one to search for it in Google Maps.'
                   : saved.containsAll(_found.nonNulls.map((p) => p.id))
-                      ? 'Saved with this post. Tap one to open it.'
+                      ? 'Saved already. Tap one to open it.'
                       : 'Choose the places you want to save.',
               textAlign: TextAlign.center,
               style: AppText.label,

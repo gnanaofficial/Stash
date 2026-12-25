@@ -11,6 +11,7 @@ import '../../core/providers/places_provider.dart';
 import '../../core/services/biometric_service.dart';
 import '../../core/services/haptics.dart';
 import '../../core/services/nearby_alerts.dart';
+import '../../core/services/phone.dart';
 import '../../core/services/prefs.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/services/sync_service.dart';
@@ -253,6 +254,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   setting: Haptics.offKey,
                   onByDefault: true,
                 ),
+                if (ref.read(phoneProvider).supported)
+                  _switch(
+                    icon: CupertinoIcons.shuffle,
+                    title: 'Shake for a surprise',
+                    subtitle: 'Shake the phone and Stash picks a place to go',
+                    setting: Prefs.noShake,
+                    onByDefault: true,
+                  ),
               ],
             ).entrance(context, index: 3),
             const SizedBox(height: 20),

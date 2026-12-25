@@ -11,6 +11,8 @@ import '../../core/theme/components.dart';
 import '../../core/theme/places_map.dart';
 import '../browser/browser_screen.dart';
 import '../explore/place_detail_screen.dart';
+import '../story/story_painter.dart';
+import '../story/story_screen.dart';
 
 /// Opens what was saved at [spot].
 void openSpot(BuildContext context, MapSpot spot) {
@@ -102,6 +104,22 @@ class PlanCard extends ConsumerWidget {
             onTap: () =>
                 launchUrl(plan.route, mode: LaunchMode.externalApplication),
           ),
+          if (stops.length > 1) ...[
+            const SizedBox(height: 8),
+            AppButton(
+              label: 'Make a story of it',
+              icon: CupertinoIcons.play_rectangle,
+              style: AppButtonStyle.soft,
+              onTap: () => Navigator.push(
+                context,
+                CupertinoPageRoute<void>(
+                  builder: (_) => StoryScreen(TripStory(plan.title, [
+                    for (final s in stops) StoryStop(s.name, s.spot.at),
+                  ])),
+                ),
+              ),
+            ),
+          ],
           if (fresh.isNotEmpty) ...[
             const SizedBox(height: 8),
             AppButton(

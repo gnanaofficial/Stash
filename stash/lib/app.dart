@@ -27,6 +27,7 @@ import 'features/auth/lock_screen.dart';
 import 'features/auth/new_password_sheet.dart';
 import 'features/auth/splash.dart';
 import 'features/explore/post_places_sheet.dart';
+import 'features/explore/screenshot_sheet.dart';
 import 'features/home/home_screen.dart';
 import 'features/add/add_resource_sheet.dart';
 import 'features/add/item_actions.dart';
@@ -185,7 +186,9 @@ class _StashAppState extends ConsumerState<StashApp>
     final isLocalFile = raw.startsWith('/') ||
         raw.startsWith('file://') ||
         raw.startsWith('content://');
-    if (isLocalFile) {
+    if (isLocalFile && file.type == SharedMediaType.image) {
+      _openSheet(ScreenshotSheet(File(raw.replaceFirst('file://', ''))));
+    } else if (isLocalFile) {
       _openSheet(
           AddResourceSheet(prefillFile: File(raw.replaceFirst('file://', ''))));
     } else if (extractUrls(raw).isEmpty) {

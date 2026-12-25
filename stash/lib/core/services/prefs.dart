@@ -22,6 +22,9 @@ class Prefs {
   /// Buzz when near a saved place.
   static const nearbyAlerts = 'nearbyAlerts';
 
+  /// Stored as "off", since shaking for a surprise is on by default.
+  static const noShake = 'noShake';
+
   static bool isOn(String key) => _app.get(key) == true;
   static Future<void> set(String key, bool on) => _app.put(key, on);
 

@@ -13,7 +13,10 @@ import '../../core/theme/places_map.dart';
 import '../../core/theme/resource_components.dart';
 import '../add/item_actions.dart';
 import '../explore/place_detail_screen.dart';
+import '../story/story_painter.dart';
+import '../story/story_screen.dart';
 import 'shared_sheets.dart';
+import 'swipe_screen.dart';
 
 String sharedSummary(SharedCollection c) => [
       c.members.length == 1 ? 'Only you' : '${c.members.length} people',
@@ -137,6 +140,11 @@ class _SharedScreenState extends ConsumerState<SharedScreen> {
     }
     void add() => showAppSheet<void>(context, (_) => AddToSharedSheet(c.id));
     void people() => showAppSheet<void>(context, (_) => PeopleSheet(c.id));
+    final undecided = toDecide(c, state.me).length;
+    final places = [
+      for (final i in c.items.where((i) => i.isPlace).take(8))
+        StoryStop(i.title, i.at),
+    ];
     final top =
         c.items.length > 1 && c.items[0].votes.length > c.items[1].votes.length;
 
@@ -250,12 +258,26 @@ class _SharedScreenState extends ConsumerState<SharedScreen> {
                       }),
                       const SizedBox(height: 12),
                     ],
+                    if (undecided > 0) ...[
+                      AppButton(
+                        label: 'Swipe to vote, $undecided to go',
+                        icon: CupertinoIcons.hand_draw,
+                        style: AppButtonStyle.lime,
+                        onTap: () => Navigator.push(
+                          context,
+                          CupertinoPageRoute<void>(
+                              builder: (_) => SwipeScreen(id: c.id)),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     for (final (i, item) in c.items.indexed)
                       _Idea(
                         key: ValueKey(item.id),
                         item: item,
                         rank: i + 1,
                         best: i == 0 && top,
+                        match: isMatch(item, c),
                         by: c.members[item.addedBy],
                         mine: item.votes.contains(state.me),
                         onVote: () {
@@ -265,6 +287,21 @@ class _SharedScreenState extends ConsumerState<SharedScreen> {
                         onOpen: () => _open(item),
                         onMore: () => _more(c, item, state.me),
                       ),
+                    if (places.length > 1) ...[
+                      const SizedBox(height: 16),
+                      AppButton(
+                        label: 'Make a trip story',
+                        icon: CupertinoIcons.play_rectangle,
+                        style: AppButtonStyle.soft,
+                        onTap: () => Navigator.push(
+                          context,
+                          CupertinoPageRoute<void>(
+                            builder: (_) =>
+                                StoryScreen(TripStory.nearest(c.name, places)),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -346,6 +383,7 @@ class _Idea extends StatelessWidget {
   final SharedItem item;
   final int rank;
   final bool best;
+  final bool match;
   final String? by;
   final bool mine;
   final VoidCallback onVote;
@@ -357,6 +395,7 @@ class _Idea extends StatelessWidget {
     required this.item,
     required this.rank,
     required this.best,
+    required this.match,
     required this.by,
     required this.mine,
     required this.onVote,
@@ -430,11 +469,13 @@ class _Idea extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: AppText.label,
                         ),
-                        if (best) ...[
+                        if (best || match) ...[
                           const SizedBox(height: 6),
-                          const StatusPill(
-                            label: 'Top pick',
-                            icon: CupertinoIcons.star_fill,
+                          StatusPill(
+                            label: match ? 'Everyone wants this' : 'Top pick',
+                            icon: match
+                                ? CupertinoIcons.heart_fill
+                                : CupertinoIcons.star_fill,
                             tone: PillTone.accent,
                           ),
                         ],

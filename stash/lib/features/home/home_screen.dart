@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,8 @@ import '../../core/models/resource.dart';
 import '../../core/providers/admin_provider.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/services/haptics.dart';
+import '../../core/services/phone.dart';
+import '../../core/services/prefs.dart';
 import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/components.dart';
@@ -16,6 +19,8 @@ import '../add/item_actions.dart';
 import '../assistant/ai_assistant_screen.dart';
 import '../collection/collection_screen.dart';
 import '../explore/explore_screen.dart';
+import '../explore/screenshot_sheet.dart';
+import '../explore/surprise_sheet.dart';
 import '../inbox/smart_inbox_screen.dart';
 import '../location/location_feed_screen.dart';
 import '../search/search_screen.dart';
@@ -25,14 +30,14 @@ import 'widgets/collection_sheet.dart';
 import 'widgets/floating_nav.dart';
 import 'widgets/wallet_card.dart';
 
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _selectedTab = 0;
 
   /// Tabs are built when first opened, so Nearby only asks for the location
@@ -42,9 +47,9 @@ class _HomeScreenState extends State<HomeScreen> {
   static const _items = [
     NavItem(CupertinoIcons.house_fill, 'Home'),
     NavItem(CupertinoIcons.chat_bubble_text_fill, 'Assistant'),
-    NavItem(CupertinoIcons.square_stack_3d_up_fill, 'Vault'),
-    NavItem(CupertinoIcons.location_fill, 'Nearby'),
     NavItem(CupertinoIcons.map_fill, 'Explore'),
+    NavItem(CupertinoIcons.location_fill, 'Nearby'),
+    NavItem(CupertinoIcons.square_stack_3d_up_fill, 'Vault'),
   ];
 
   static const _chat = 1;
@@ -58,8 +63,34 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  StreamSubscription<void>? _shakes;
+  late final AppLifecycleListener _lifecycle;
+
+  /// Only with Stash open, so the sensor rests the rest of the time.
+  void _listen() {
+    _shakes ??= ref.read(phoneProvider).shakes.listen((_) {
+      if (!mounted || Prefs.isOn(Prefs.noShake)) return;
+      if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      showAppSheet<void>(context, (_) => const SurpriseSheet());
+    }, onError: (Object _) {});
+  }
+
+  void _rest() {
+    _shakes?.cancel();
+    _shakes = null;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+    _lifecycle = AppLifecycleListener(onHide: _rest, onShow: _listen);
+  }
+
   @override
   void dispose() {
+    _rest();
+    _lifecycle.dispose();
     noticeLift = 96;
     super.dispose();
   }
@@ -106,12 +137,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   index: _selectedTab,
                   children: [
                     for (final (i, tab) in [
-                      const _HomeTab(),
+                      _HomeTab(onPlan: () {
+                        _show(_chat);
+                        ref.read(chatAskProvider.notifier).state =
+                            'Plan my day';
+                      }),
                       // Clears the menu, which hides while typing.
                       AiAssistantScreen(below: keyboardOpen ? 12 : 92),
-                      const VaultTab(),
-                      const LocationFeedScreen(),
                       const ExploreScreen(),
+                      const LocationFeedScreen(),
+                      const VaultTab(),
                     ].indexed)
                       // Animations on hidden tabs rest instead of using battery.
                       TickerMode(
@@ -172,7 +207,8 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _HomeTab extends ConsumerWidget {
-  const _HomeTab();
+  final VoidCallback onPlan;
+  const _HomeTab({required this.onPlan});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -207,7 +243,40 @@ class _HomeTab extends ConsumerWidget {
                 const SizedBox(height: 12),
                 const _Announcement(),
                 _VaultCard(resources: resources).entrance(context, index: 2),
-                const SizedBox(height: 20),
+              ],
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            sliver: SliverToBoxAdapter(
+              child: ChipRow(
+                side: side,
+                children: [
+                  AppChip(
+                    label: 'Surprise me',
+                    icon: CupertinoIcons.shuffle,
+                    onTap: () => showAppSheet<void>(
+                        context, (_) => const SurpriseSheet()),
+                  ),
+                  AppChip(
+                    label: 'Plan my day',
+                    icon: CupertinoIcons.calendar,
+                    onTap: onPlan,
+                  ),
+                  if (ref.read(phoneProvider).supported)
+                    AppChip(
+                      label: 'From a screenshot',
+                      icon: CupertinoIcons.camera_viewfinder,
+                      onTap: () => pickScreenshot(context),
+                    ),
+                ],
+              ).entrance(context, index: 3),
+            ),
+          ),
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: side),
+            sliver: SliverList.list(
+              children: [
                 SectionTitle(
                   title: 'Your collections',
                   trailing: _TextLink(

@@ -5,8 +5,10 @@ import '../models/collection.dart';
 import '../models/place.dart';
 import '../models/resource.dart';
 import '../providers/places_provider.dart';
+import '../services/recipe.dart';
 import '../services/reel_places.dart';
 import '../../features/browser/browser_screen.dart';
+import '../../features/cook/cook_screen.dart';
 import '../../features/explore/post_places_sheet.dart';
 import 'app_theme.dart';
 import 'components.dart';
@@ -176,7 +178,15 @@ int postPlaces(ResourceModel item, List<PlaceModel> all) {
   return saved > 0 ? saved : placesInPost(item)?.length ?? 0;
 }
 
-/// The places inside a saved post, one tap away. Nothing for other items.
+void openRecipe(BuildContext context, ResourceModel item, Recipe recipe) =>
+    Navigator.push(
+      context,
+      CupertinoPageRoute<void>(
+          builder: (_) => CookScreen(title: item.title, recipe: recipe)),
+    );
+
+/// The places or recipe inside a saved post, one tap away. Nothing for other
+/// items.
 class PostPlacesPill extends ConsumerWidget {
   final ResourceModel item;
   const PostPlacesPill(this.item, {super.key});
@@ -185,7 +195,23 @@ class PostPlacesPill extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final places = ref.watch(placesProvider);
     final count = postPlaces(item, places);
-    if (count == 0) return const SizedBox.shrink();
+    if (count == 0) {
+      final recipe = recipeIn(item);
+      return recipe == null
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Pressable(
+                radius: AppRadius.pill,
+                onTap: () => openRecipe(context, item, recipe),
+                child: const StatusPill(
+                  label: 'Cook this',
+                  icon: CupertinoIcons.flame_fill,
+                  tone: PillTone.accent,
+                ),
+              ),
+            );
+    }
     final saved = places.any((p) => p.fromPost == item.id);
     return Padding(
       padding: const EdgeInsets.only(top: 8),
